@@ -1,0 +1,36 @@
+# dependencies
+node_modules/
+
+# secrets / local config
+.env
+.env.*
+!.env.example
+
+# build output
+dist/
+build/
+.dart_tool/
+*.apk
+*.aab
+*.iml
+.flutter-plugins*
+.packages
+
+# private uploads (student photos, documents, payment screenshots)
+backend/uploads/*
+!backend/uploads/.gitkeep
+
+# android signing / local
+student-app/android/local.properties
+student-app/android/key.properties
+*.jks
+*.keystore
+
+# office documents shared with the team
+*.pdf
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

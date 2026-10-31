@@ -1,0 +1,57 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", "Noto Sans Gujarati", "Noto Sans Devanagari", system-ui, -apple-system, "Segoe UI", sans-serif;
+
+  --color-brand-50: #fff4ec;
+  --color-brand-100: #ffe4d0;
+  --color-brand-200: #fcc59d;
+  --color-brand-300: #f59e5f;
+  --color-brand-400: #ee7c2c;
+  --color-brand-500: #e0640f;
+  --color-brand-600: #c4510a;
+  --color-brand-700: #a3420a;
+  --color-brand-800: #86350a;
+  --color-brand-900: #6b2a08;
+
+  --color-gold-50: #fdf8ec;
+  --color-gold-100: #fbf0d9;
+  --color-gold-300: #e8c27a;
+  --color-gold-500: #c98f2b;
+  --color-gold-600: #a97316;
+}
+
+@layer base {
+  html { -webkit-font-smoothing: antialiased; scrollbar-gutter: stable; }
+  body { @apply bg-[#fffaf5] text-slate-800 text-[14px]; }
+  ::selection { background: var(--color-brand-100); }
+  * { scrollbar-width: thin; scrollbar-color: #cbd5e1 transparent; }
+}
+
+@layer components {
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition
+      focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-300 disabled:cursor-not-allowed disabled:opacity-60;
+  }
+  .btn-primary { @apply bg-brand-700 text-white shadow-sm hover:bg-brand-800; }
+  .btn-outline { @apply border border-slate-300 bg-white text-slate-700 hover:bg-slate-50; }
+  .btn-ghost { @apply text-slate-600 hover:bg-slate-100; }
+  .btn-danger { @apply bg-red-600 text-white hover:bg-red-700; }
+  .btn-sm { @apply px-2.5 py-1.5 text-xs; }
+  .icon-btn {
+    @apply inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-slate-800;
+  }
+
+  .input {
+    @apply w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 placeholder:text-slate-400
+      transition focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-100 disabled:bg-slate-100;
+  }
+  .label { @apply mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-500; }
+  .card { @apply rounded-2xl border border-orange-100 bg-white shadow-[0_6px_18px_-8px_rgba(163,66,10,0.22)]; }
+}
+
+.fade-in { animation: fade-in 0.18s ease-out; }
+@keyframes fade-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
