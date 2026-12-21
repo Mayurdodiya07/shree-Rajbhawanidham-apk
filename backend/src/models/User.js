@@ -48,8 +48,19 @@ const userSchema = new Schema(
     subscriptionEnd: Date,
     avatar: String,
     fcmToken: String,
+    // push notification devices of this student (Firebase Cloud Messaging tokens)
+    devices: [{ token: { type: String, required: true }, platform: String, lang: String, updatedAt: { type: Date, default: Date.now } }],
+    // push categories this student switched off in the app (the in-app inbox still lists them)
+    mutedNotifications: { type: [String], default: undefined },
+    dailyStudyTargetMinutes: { type: Number, min: 0, max: 1440 },
     lastLoginAt: Date,
     noticesSeenAt: Date,
+    // AI tutor: pilot switch and optional personal limits (empty = use the global limits)
+    aiEnabled: { type: Boolean, default: false },
+    aiDailyLimit: { type: Number, min: 0 },
+    aiMonthlyLimit: { type: Number, min: 0 },
+    // staff only: a teacher with this switch may run Books & Material (admins always can)
+    canManageBooks: { type: Boolean, default: false },
   },
   { timestamps: true }
 );

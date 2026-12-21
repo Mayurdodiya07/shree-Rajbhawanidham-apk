@@ -2,6 +2,7 @@
 
 @theme {
   --font-sans: "Inter", "Noto Sans Gujarati", "Noto Sans Devanagari", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-sanskrit: "Tiro Devanagari Sanskrit", "Noto Serif Devanagari", "Noto Sans Devanagari", serif;
 
   --color-brand-50: #fff4ec;
   --color-brand-100: #ffe4d0;
@@ -26,6 +27,9 @@
   body { @apply bg-[#fffaf5] text-slate-800 text-[14px]; }
   ::selection { background: var(--color-brand-100); }
   * { scrollbar-width: thin; scrollbar-color: #cbd5e1 transparent; }
+  /* grid/flex children default to min-width:auto, so one long unbroken line (a name, an activity row) widens the whole
+     column past a phone screen. Zero-specificity, so any explicit min-w-* class still wins. */
+  :where(.grid) > * { min-width: 0; }
 }
 
 @layer components {

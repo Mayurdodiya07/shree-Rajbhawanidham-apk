@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Plus, Trash2, Upload, X } from 'lucide-react';
+import { Plus, Trash2, Upload, X, Crop } from 'lucide-react';
+import ImageCropper, { CROP_PRESETS } from './ImageCropper';
 import { useTranslation } from 'react-i18next';
 import toast from 'react-hot-toast';
 import api, { errMsg, fileUrl } from '../../api/client';
@@ -179,13 +180,24 @@ function FileField({ field, values, setValues }) {
   const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState(0);
+  const [cropSource, setCropSource] = useState(null); // File (new pick) or URL (re-adjust an uploaded image)
   const url = values[field.name] || '';
   const fname = field.nameField ? values[field.nameField] : '';
+  const cropRatio = field.crop ? CROP_PRESETS[field.crop[0]].ratio : null;
 
   const onPick = async (e) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    // image fields shown in a fixed frame in the app: crop / fit to that frame first
+    if (field.crop && file.type.startsWith('image/') && file.type !== 'image/gif') {
+      setCropSource(file);
+      return;
+    }
+    await doUpload(file);
+  };
+
+  const doUpload = async (file) => {
     const body = new FormData();
     body.append('file', file);
     setBusy(true);
@@ -225,7 +237,31 @@ function FileField({ field, values, setValues }) {
           <div className="h-full rounded-full bg-brand-500 transition-all" style={{ width: `${progress}%` }} />
         </div>
       )}
-      {url && field.image && <img src={fileUrl(url)} alt="" className="h-28 w-full rounded-lg border border-slate-200 object-cover" />}
+      {url && field.image && field.crop ? (
+        <div>
+          {/* exactly the frame the student app shows (anything outside it is cut there) */}
+          <div className="overflow-hidden rounded-lg border border-slate-200 bg-slate-100" style={{ aspectRatio: String(cropRatio) }}>
+            <img src={fileUrl(url)} alt="" className="h-full w-full object-cover" />
+          </div>
+          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs text-slate-500">{t('plus.crop.asInApp')}</span>
+            <button type="button" className="btn btn-outline btn-sm" disabled={busy} onClick={() => setCropSource(fileUrl(url))}><Crop className="h-3.5 w-3.5" /> {t('plus.crop.adjust')}</button>
+          </div>
+        </div>
+      ) : (
+        /* show the whole picture (no cropping), whatever its shape */
+        url && field.image && <img src={fileUrl(url)} alt="" className="max-h-56 w-full rounded-lg border border-slate-200 bg-slate-50 object-contain" />
+      )}
+      {field.crop && (
+        <ImageCropper
+          open={!!cropSource}
+          source={cropSource}
+          presets={field.crop}
+          onCancel={() => setCropSource(null)}
+          onSkip={() => { const f0 = cropSource; setCropSource(null); doUpload(f0); }}
+          onDone={(file) => { setCropSource(null); doUpload(file); }}
+        />
+      )}
       {url && (
         <div className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-1.5 text-xs text-slate-600">
           <a href={fileUrl(url)} target="_blank" rel="noreferrer" className="truncate text-brand-700 hover:underline">

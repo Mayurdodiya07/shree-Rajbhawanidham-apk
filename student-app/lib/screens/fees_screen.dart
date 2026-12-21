@@ -3,7 +3,9 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
+import 'package:razorpay_flutter/razorpay_flutter.dart';
 
+import 'receipt_viewer.dart';
 import '../core/api.dart';
 import '../core/format.dart';
 import '../core/i18n.dart';
@@ -45,7 +47,7 @@ class _FeesBodyState extends State<FeesBody> {
     final days = end.difference(DateTime.now()).inDays;
     final soon = days <= 30;
     return Card(
-      color: soon ? const Color(0xFFFEF3C7) : const Color(0xFFECFDF5),
+      color: soon ? kTintAmber : kTintGreen,
       child: ListTile(
         leading: Icon(Icons.verified_user, color: soon ? const Color(0xFFD97706) : const Color(0xFF059669)),
         title: Text(tr('subscription'), style: const TextStyle(fontWeight: FontWeight.w800)),
@@ -60,11 +62,76 @@ class _FeesBodyState extends State<FeesBody> {
     if (done == true && mounted) setState(() => _reload++);
   }
 
-  static Widget _kv(String k, String v, {Color color = kInk}) => Expanded(
+  Razorpay? _rzp;
+  String? _orderId;
+  bool _paying = false;
+
+  @override
+  void dispose() {
+    _rzp?.clear();
+    super.dispose();
+  }
+
+  void _snack(String m) {
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
+  }
+
+  /// Razorpay checkout (UPI / cards / netbanking / card EMI). The server confirms the payment, never the app alone.
+  Future<void> _payOnline(num due) async {
+    if (_paying) return;
+    setState(() => _paying = true);
+    try {
+      final cfg = (await Api.instance.get('/student/pay/config'))['data'] as Map;
+      if (cfg['enabled'] != true) {
+        _snack(tr('payNotReady'));
+        setState(() => _paying = false);
+        return;
+      }
+      final o = (await Api.instance.post('/student/pay/order', {'amount': due.toInt()}))['data'] as Map<String, dynamic>;
+      _orderId = o['orderId'] as String;
+      _rzp?.clear();
+      _rzp = Razorpay()
+        ..on(Razorpay.EVENT_PAYMENT_SUCCESS, _onSuccess)
+        ..on(Razorpay.EVENT_PAYMENT_ERROR, _onError)
+        ..on(Razorpay.EVENT_EXTERNAL_WALLET, (_) {});
+      _rzp!.open({
+        'key': o['keyId'],
+        'order_id': o['orderId'],
+        'amount': o['amount'],
+        'currency': o['currency'],
+        'name': o['name'],
+        'description': o['description'],
+        'prefill': {'name': o['prefill']?['name'], 'email': o['prefill']?['email'], 'contact': o['prefill']?['contact']},
+        'theme': {'color': '#EA580C'},
+        'retry': {'enabled': true, 'max_count': 2},
+      });
+    } on ApiException catch (e) {
+      _snack(e.message);
+      if (mounted) setState(() => _paying = false);
+    }
+  }
+
+  Future<void> _onSuccess(PaymentSuccessResponse r) async {
+    try {
+      final res = await Api.instance.post('/student/pay/verify', {'orderId': r.orderId ?? _orderId, 'paymentId': r.paymentId, 'signature': r.signature});
+      _snack(((res['data'] as Map)['status'] == 'paid') ? tr('payOk') : tr('payPending'));
+    } on ApiException catch (e) {
+      _snack(e.message);
+    } finally {
+      if (mounted) setState(() { _paying = false; _reload++; });
+    }
+  }
+
+  void _onError(PaymentFailureResponse r) {
+    _snack(tr('payFailed'));
+    if (mounted) setState(() => _paying = false);
+  }
+
+  static Widget _kv(String k, String v, {Color? color}) => Expanded(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(k, style: const TextStyle(fontSize: 12, color: kMuted)),
+          Text(k, style: TextStyle(fontSize: 12, color: kMuted)),
           const SizedBox(height: 2),
-          Text(v, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: color)),
+          Text(v, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: color ?? kInk)),
         ]),
       );
 
@@ -90,17 +157,32 @@ class _FeesBodyState extends State<FeesBody> {
                       _kv(tr('paid'), fmtMoney(f['paidAmount']), color: const Color(0xFF059669)),
                       _kv(tr('due'), fmtMoney(f['dueAmount']), color: (f['dueAmount'] as num) > 0 ? const Color(0xFFD97706) : const Color(0xFF059669)),
                     ]),
-                    if (f['dueDate'] != null && (f['dueAmount'] as num) > 0) Padding(padding: const EdgeInsets.only(top: 10), child: Text('${tr('dueDate')}: ${fmtDate(f['dueDate'])}', style: const TextStyle(color: kMuted))),
+                    if (f['dueDate'] != null && (f['dueAmount'] as num) > 0) Padding(padding: const EdgeInsets.only(top: 10), child: Text('${tr('dueDate')}: ${fmtDate(f['dueDate'])}', style: TextStyle(color: kMuted))),
                     const Divider(height: 26),
                     Text(tr('payments'), style: const TextStyle(fontWeight: FontWeight.w700)),
                     const SizedBox(height: 6),
-                    if ((f['payments'] as List).isEmpty) Text(tr('noPayments'), style: const TextStyle(color: kMuted)),
+                    if ((f['payments'] as List).isEmpty) Text(tr('noPayments'), style: TextStyle(color: kMuted)),
                     for (final p in (f['payments'] as List).cast<Map<String, dynamic>>())
                       Padding(
                         padding: const EdgeInsets.symmetric(vertical: 4),
                         child: Row(children: [
-                          Expanded(child: Text('${fmtDate(p['date'])} · ${'${p['mode']}'.toUpperCase()}', style: const TextStyle(color: kMuted))),
+                          Expanded(
+                            child: Text(
+                              [
+                                '${fmtDate(p['date'])} · ${'${p['mode']}'.toUpperCase()}',
+                                if ((p['receiptNo'] ?? '').toString().isNotEmpty) '${tr('receiptNo')} ${p['receiptNo']}',
+                              ].join('\n'),
+                              style: TextStyle(color: kMuted),
+                            ),
+                          ),
                           Text(fmtMoney(p['amount']), style: const TextStyle(fontWeight: FontWeight.w700)),
+                          // every recorded payment is verified, so it always has a receipt
+                          if ((p['receiptNo'] ?? '').toString().isNotEmpty)
+                            IconButton(
+                              tooltip: tr('viewReceipt'),
+                              icon: const Icon(Icons.receipt_long, color: kOrange),
+                              onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ReceiptViewer(feeId: '${f['_id']}', paymentId: '${p['_id']}', receiptNo: '${p['receiptNo']}'))),
+                            ),
                         ]),
                       ),
                   ]),
@@ -108,8 +190,15 @@ class _FeesBodyState extends State<FeesBody> {
               ),
               const SizedBox(height: 10),
             ],
-            if (fees.isNotEmpty && due > 0)
-              FilledButton.icon(onPressed: () => _pay(accounts, due), icon: const Icon(Icons.qr_code_2), label: Text(tr('payUpload'))),
+            if (fees.isNotEmpty && due > 0) ...[
+              FilledButton.icon(
+                onPressed: _paying ? null : () => _payOnline(due),
+                icon: _paying ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Icon(Icons.payments),
+                label: Text(tr('payOnline')),
+              ),
+              Padding(padding: const EdgeInsets.fromLTRB(4, 6, 4, 14), child: Text(tr('payOnlineHint'), textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: kMuted))),
+              OutlinedButton.icon(onPressed: () => _pay(accounts, due), icon: const Icon(Icons.qr_code_2), label: Text(tr('orPayQr'))),
+            ],
             if (proofs.isNotEmpty) ...[
               SectionTitle(tr('submittedPayments')),
               for (final p in proofs)
@@ -231,7 +320,7 @@ class _PayScreenState extends State<_PayScreen> {
                 child: Container(
                   height: _shot == null ? 90 : 240,
                   clipBehavior: Clip.antiAlias,
-                  decoration: BoxDecoration(color: const Color(0xFFFFF1E6), borderRadius: BorderRadius.circular(12), border: Border.all(color: const Color(0xFFFED7AA))),
+                  decoration: BoxDecoration(color: kPeachSoft, borderRadius: BorderRadius.circular(12), border: Border.all(color: kPeachStrong)),
                   child: _shot == null
                       ? Center(child: Column(mainAxisSize: MainAxisSize.min, children: [const Icon(Icons.add_photo_alternate_outlined, color: kOrange), const SizedBox(height: 4), Text(tr('attachShotStar'))]))
                       : Image.file(File(_shot!), fit: BoxFit.contain),

@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, Copy, Download, EyeOff, FolderInput, GripVertical, Layers, Pencil, Plus, Power, Search, Send, Trash2, Upload } from 'lucide-react';
+import { BookOpen, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Copy, Download, EllipsisVertical, EyeOff, FolderInput, GripVertical, Layers, ListTree, Pencil, Plus, Power, Search, Send, Trash2, Upload } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import toast from 'react-hot-toast';
 import Papa from 'papaparse';
@@ -9,14 +9,35 @@ import useTree from '../components/syllabus/useTree';
 import ResourceForm from '../components/form/ResourceForm';
 import Modal, { ConfirmDialog } from '../components/ui/Modal';
 import { Badge, EmptyState, EnumBadge, PageHeader, PageLoader, Spinner } from '../components/ui';
-import { clearOptionCache } from '../components/form/FormFields';
+import { clearOptionCache, useRelationOptions } from '../components/form/FormFields';
 import { cx, downloadCsv, loc } from '../utils/format';
 
 const f = (name, key, type = 'text', extra = {}) => ({ name, labelKey: `syl.${key || name}`, type, ...extra });
 const statusOpts = { optionsGroup: 'status', options: ['draft', 'published'] };
 
+/** Which batches see a syllabus in the app; none ticked = every batch */
+function BatchChecks({ value, set }) {
+  const { t } = useTranslation();
+  const { rows } = useRelationOptions('/batches');
+  const picked = new Set((value || []).map(String));
+  const toggle = (id) => set(picked.has(id) ? [...picked].filter((x) => x !== id) : [...picked, id]);
+  return (
+    <div>
+      <div className="flex flex-wrap gap-2">
+        {rows.map((b) => (
+          <label key={b._id} className={cx('flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-1.5 text-sm', picked.has(b._id) ? 'border-brand-400 bg-brand-50 text-brand-800' : 'border-slate-200 text-slate-600')}>
+            <input type="checkbox" checked={picked.has(b._id)} onChange={() => toggle(b._id)} /> {b.name}
+          </label>
+        ))}
+      </div>
+      <p className="mt-1 text-xs text-slate-500">{picked.size ? t('bat.sylSome') : t('bat.sylAll')}</p>
+    </div>
+  );
+}
+
 const syllabusFields = [
   f('name', 'syllabusName', 'l10n', { required: true }),
+  { name: 'batches', labelKey: 'bat.sylBatches', type: 'custom', default: [], span: 2, render: ({ value, set }) => <BatchChecks value={value} set={set} /> },
   f('description', 'description', 'textarea', { rows: 2 }),
   f('status', 'status', 'select', { ...statusOpts, default: 'draft', required: true }),
   f('isActive', 'enabled', 'checkbox', { default: true }),
@@ -91,6 +112,7 @@ export default function Syllabus() {
   const [busy, setBusy] = useState(false);
   const [moveOpen, setMoveOpen] = useState(null); // 'move' | 'copy'
   const [importOpen, setImportOpen] = useState(false);
+  const [menu, setMenu] = useState(false);
 
   const flip = (set, fn, id) => fn((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const needle = q.trim().toLowerCase();
@@ -268,40 +290,59 @@ export default function Syllabus() {
     );
   };
 
+  const hoverActions = 'flex items-center md:opacity-0 md:transition-opacity md:group-hover:opacity-100 md:focus-within:opacity-100';
+
   const renderSubject = (s) => {
     const chapters = tree.chaptersBySubject[s._id] || [];
     const visible = chapters.filter((c) => !(needle || statusF) || (tree.topicsByChapter[c._id] || []).some(topicShown) || nameMatch(c));
     if ((needle || statusF) && visible.length === 0 && !nameMatch(s)) return null;
     const isOpen = openSub.has(s._id) || Boolean(needle);
     const topicCount = tree.topics.filter((x) => x.subject === s._id).length;
+    const empty = chapters.length === 0;
     return (
-      <article key={s._id} className="card" {...reorder.props(s._id, 'subject')}>
-        <div className="group flex items-center gap-3 px-3 py-3">
+      <article key={s._id} className="card overflow-hidden transition-shadow hover:shadow-md" {...reorder.props(s._id, 'subject')}>
+        <div className="group flex items-center gap-2 px-3 py-3 sm:gap-3">
           <GripVertical className="h-4 w-4 shrink-0 cursor-grab text-slate-300 group-hover:text-slate-500" />
-          {s.image ? <img src={fileUrl(s.image)} alt="" className="h-10 w-10 shrink-0 rounded-lg object-cover" /> : <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-700"><Layers className="h-5 w-5" /></span>}
-          <button type="button" className="min-w-0 flex-1 text-left" onClick={() => flip(openSub, setOpenSub, s._id)}>
-            <p className={cx('truncate font-semibold', s.isActive === false ? 'text-slate-400 line-through' : 'text-slate-900')}>{loc(s.name, lang)}</p>
-            <p className="text-xs text-slate-500">{t('syl.chaptersN', { count: chapters.length })} · {t('syl.topicsN', { count: topicCount })}</p>
+          <button type="button" className="flex min-w-0 flex-1 items-center gap-3 text-left" onClick={() => flip(openSub, setOpenSub, s._id)}>
+            {isOpen ? <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" /> : <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />}
+            {s.image ? <img src={fileUrl(s.image)} alt="" className="h-10 w-10 shrink-0 rounded-lg object-cover" /> : <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-700"><Layers className="h-5 w-5" /></span>}
+            <span className="min-w-0">
+              <span className={cx('block truncate font-semibold', s.isActive === false ? 'text-slate-400 line-through' : 'text-slate-900')}>{loc(s.name, lang)}</span>
+              <span className="block text-xs text-slate-500">{empty ? t('syl.noChapters') : `${t('syl.chaptersN', { count: chapters.length })} · ${t('syl.topicsN', { count: topicCount })}`}</span>
+            </span>
           </button>
-          <EnumBadge value={s.status} />
-          {rowActions('subject', s, (
-            <>
-              <button type="button" className="icon-btn hover:text-brand-700" title={s.status === 'published' ? t('syl.unpublish') : t('syl.publish')} onClick={() => setStatus('subject', [s._id], s.status === 'published' ? 'draft' : 'published')}>
-                {s.status === 'published' ? <EyeOff className="h-4 w-4" /> : <Send className="h-4 w-4" />}
-              </button>
+          {empty && (
+            <button type="button" className="btn btn-outline btn-sm shrink-0" onClick={() => { setForm({ kind: 'chapter', row: { subject: s._id } }); setOpenSub((st) => new Set(st).add(s._id)); }}>
+              <Plus className="h-3.5 w-3.5" /> <span className="hidden sm:inline">{t('syl.addChapter')}</span>
+            </button>
+          )}
+          {s.status === 'draft' ? (
+            <button type="button" className="btn btn-sm shrink-0 bg-amber-50 text-amber-800 ring-1 ring-inset ring-amber-300 hover:bg-amber-100" title={t('syl.publish')} onClick={() => setStatus('subject', [s._id], 'published')}>
+              <Send className="h-3.5 w-3.5" /> {t('syl.publish')}
+            </button>
+          ) : (
+            <EnumBadge value={s.status} />
+          )}
+          <span className={hoverActions}>
+            {!empty && (
               <button type="button" className="icon-btn hover:text-brand-700" title={t('syl.addChapter')} onClick={() => { setForm({ kind: 'chapter', row: { subject: s._id } }); setOpenSub((st) => new Set(st).add(s._id)); }}>
                 <Plus className="h-4 w-4" />
               </button>
-              <button type="button" className="icon-btn" onClick={() => flip(openSub, setOpenSub, s._id)}>
-                {isOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
-              </button>
-            </>
-          ))}
+            )}
+            {s.status === 'published' && (
+              <button type="button" className="icon-btn hover:text-brand-700" title={t('syl.unpublish')} onClick={() => setStatus('subject', [s._id], 'draft')}><EyeOff className="h-4 w-4" /></button>
+            )}
+            {rowActions('subject', s)}
+          </span>
         </div>
         {isOpen && (
-          <div className="space-y-2 border-t border-slate-100 bg-slate-50/50 p-3">
+          <div className="space-y-2 border-t border-slate-100 bg-slate-50/60 p-3">
             {visible.map((c) => renderChapter(c, s))}
-            {visible.length === 0 && <p className="py-2 text-center text-xs text-slate-400">{t('syl.noChapters')}</p>}
+            {visible.length === 0 && (
+              <button type="button" className="flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-slate-300 py-4 text-sm text-slate-500 hover:border-brand-400 hover:text-brand-700" onClick={() => setForm({ kind: 'chapter', row: { subject: s._id } })}>
+                <Plus className="h-4 w-4" /> {t('syl.addChapter')}
+              </button>
+            )}
           </div>
         )}
       </article>
@@ -324,17 +365,45 @@ export default function Syllabus() {
         title={t('nav.syllabus')}
         subtitle={t('syl.subtitle')}
         actions={
-          <div className="flex flex-wrap gap-2">
-            <button type="button" className="btn btn-outline" onClick={() => setImportOpen(true)}><Upload className="h-4 w-4" /> {t('syl.import')}</button>
-            <button type="button" className="btn btn-outline" onClick={exportCsv}><Download className="h-4 w-4" /> {t('syl.export')}</button>
-            <button type="button" className="btn btn-outline" onClick={() => setForm({ kind: 'syllabus', row: null })}><Plus className="h-4 w-4" /> {t('syl.newSyllabus')}</button>
+          <div className="relative flex items-center gap-2">
             <button type="button" className="btn btn-primary" onClick={() => setForm({ kind: 'subject', row: null })}><Plus className="h-4 w-4" /> {t('syl.addSubject')}</button>
+            <button type="button" className="btn btn-outline px-2.5" aria-label={t('common.actions')} onClick={() => setMenu((m) => !m)}><EllipsisVertical className="h-4 w-4" /></button>
+            {menu && (
+              <>
+                <div className="fixed inset-0 z-30" onClick={() => setMenu(false)} />
+                <div className="absolute right-0 top-full z-40 mt-1 w-52 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 shadow-xl">
+                  {[
+                    [Plus, t('syl.newSyllabus'), () => setForm({ kind: 'syllabus', row: null })],
+                    [Upload, t('syl.import'), () => setImportOpen(true)],
+                    [Download, t('syl.export'), exportCsv],
+                  ].map(([Icon, label, fn]) => (
+                    <button key={label} type="button" className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-sm text-slate-700 hover:bg-slate-50" onClick={() => { setMenu(false); fn(); }}>
+                      <Icon className="h-4 w-4 text-slate-500" /> {label}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
           </div>
         }
       />
 
-      <div className="mb-4 flex flex-col gap-2 sm:flex-row">
-        <div className="relative flex-1">
+      <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        {[
+          [Layers, t('syl.subject'), tree.subjects.length],
+          [BookOpen, t('syl.chapter'), tree.chapters.length],
+          [ListTree, t('syl.topic'), tree.topics.length],
+          [Send, t('enums.status.published'), tree.topics.filter((x) => x.status === 'published').length],
+        ].map(([Icon, label, n]) => (
+          <div key={label} className="card flex items-center gap-3 px-4 py-3">
+            <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-brand-50 text-brand-700"><Icon className="h-4 w-4" /></span>
+            <div><p className="text-lg font-bold leading-5 text-slate-900">{n}</p><p className="text-xs text-slate-500">{label}</p></div>
+          </div>
+        ))}
+      </div>
+
+      <div className="mb-4 grid grid-cols-[1fr_1fr_auto] gap-2 sm:flex sm:flex-row">
+        <div className="relative col-span-3 flex-1">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input className="input pl-9" placeholder={t('syl.searchAll')} value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
@@ -347,6 +416,10 @@ export default function Syllabus() {
           <option value="published">{t('enums.status.published')}</option>
           <option value="draft">{t('enums.status.draft')}</option>
         </select>
+        <button type="button" className="btn btn-outline" title={t('syl.expandAll')} onClick={() => { const all = openSub.size === 0; setOpenSub(all ? new Set(tree.subjects.map((x) => x._id)) : new Set()); setOpenCh(all ? new Set(tree.chapters.map((x) => x._id)) : new Set()); }}>
+          {openSub.size === 0 ? <ChevronsUpDown className="h-4 w-4" /> : <ChevronsDownUp className="h-4 w-4" />}
+          <span className="sr-only lg:not-sr-only">{openSub.size === 0 ? t('syl.expandAll') : t('syl.collapseAll')}</span>
+        </button>
       </div>
 
       {sel.size > 0 && (
@@ -372,7 +445,7 @@ export default function Syllabus() {
           {groups.map((g) => (
             <section key={g.syllabus?._id || 'none'}>
               <div className="mb-2 flex items-center gap-2">
-                <h2 className="text-sm font-bold uppercase tracking-wide text-slate-600">{g.syllabus ? loc(g.syllabus.name, lang) : t('syl.unassigned')}</h2>
+                <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">{g.syllabus ? loc(g.syllabus.name, lang) : t('syl.unassigned')}</h2>
                 {g.syllabus && <EnumBadge value={g.syllabus.status} />}
                 {g.syllabus?.isActive === false && <Badge>{t('syl.disabled')}</Badge>}
                 {g.syllabus && (

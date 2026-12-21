@@ -84,24 +84,26 @@ export const StatCard = ({ icon: Icon, label, value, hint, tone = 'brand', to })
     rose: 'bg-rose-50 text-rose-600',
     teal: 'bg-teal-50 text-teal-600',
   };
+  // laid out by the card's own width (container query): stacked when narrow (two per row on a phone), side by side when wide
   const body = (
-    <>
-      <span className={cx('inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-full', tones[tone])}>
+    <div className="flex w-full flex-col items-start gap-2.5 @[12rem]:flex-row @[12rem]:gap-4">
+      <span className={cx('inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full @[12rem]:h-12 @[12rem]:w-12', tones[tone])}>
         <Icon className="h-5 w-5" />
       </span>
       <div className="min-w-0 flex-1">
-        <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</p>
-        <p className="mt-0.5 truncate text-2xl font-bold text-slate-900">{value}</p>
+        <p className="text-[11px] font-semibold uppercase leading-snug tracking-wide text-slate-500 @[12rem]:text-xs">{label}</p>
+        <p className="mt-0.5 truncate text-xl font-bold text-slate-900 @[12rem]:text-2xl">{value}</p>
         {hint && <p className="mt-0.5 text-xs text-slate-500">{hint}</p>}
       </div>
-      {to && <ChevronRight className="mt-1 h-4 w-4 shrink-0 text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-brand-600" />}
-    </>
+      {to && <ChevronRight className="absolute right-3 top-3 h-4 w-4 shrink-0 text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-brand-600 @[12rem]:static @[12rem]:mt-1" />}
+    </div>
   );
-  if (!to) return <div className={'card flex items-start gap-4 p-4'}>{body}</div>;
+  const layout = '@container relative p-3.5 sm:p-4';
+  if (!to) return <div className={cx('card', layout)}>{body}</div>;
   return (
     <Link
       to={to}
-      className={cx('card group flex items-start gap-4 p-4 transition', 'hover:-translate-y-0.5 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-300')}
+      className={cx('card group transition', layout, 'hover:-translate-y-0.5 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-300')}
     >
       {body}
     </Link>

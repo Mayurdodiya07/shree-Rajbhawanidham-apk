@@ -5,6 +5,9 @@ const { crud, dateRange } = require('../utils/crud');
 const { protect, authorize } = require('../middleware/auth');
 const { ApiError, asyncHandler, parsePaging, pagedMeta } = require('../utils/helpers');
 const { audit } = require('../utils/audit');
+const { creditFee } = require('../utils/fees');
+const modules = require('./modules');
+const autoNotify = require('../services/autoNotify');
 const M = require('../models');
 
 const STAFF = ['admin', 'teacher'];
@@ -26,21 +29,72 @@ const resource = (cfg, { write = STAFF, del = ['admin'] } = {}) => {
 router.use('/auth', require('./auth'));
 router.use('/public', require('./public'));
 
+// Fee receipt PDF: opened through a signed link (admin panel / student app), so it works in a plain browser tab
+router.get('/receipt-pdf/:fee/:payment', modules.receiptPdf);
+// Books & Material issue slip PDF: signed link, same as fee receipts
+router.get('/book-slip-pdf/:slipNo', require('./books').slipPdf);
+
 // Student mobile app API (students only, scoped to the logged-in student)
 router.use('/student', protect, authorize('student'), require('./student'));
 
 // Everything below requires a staff login (admin / teacher)
 router.use(protect, authorize(...STAFF));
 
+// Role policy: finance, admissions and app settings are admin-only. Teachers keep academics and student management.
+router.use(['/fees', '/payment-accounts', '/payment-requests', '/gateway-payments', '/admissions', '/settings', '/enquiries', '/receipts'], authorize('admin'));
+
+// Attendance, assignments, enquiries, receipts, push notifications (routes/modules.js)
+router.use(modules.router);
+// Doubts, practice-question control (routes/staffPlus.js)
+router.use(require('./staffPlus'));
+// Student Activity & Performance Dashboard: ADMIN ONLY (teachers get 403)
+router.use('/activity', authorize('admin'), require('./activityAdmin'));
+// Books & Material Management: admins + teachers allowed by an admin (checked inside routes/books.js)
+router.use('/books', require('./books').router);
+
 router.use('/dashboard', require('./dashboard'));
 router.use('/search', require('./search'));
 router.use('/uploads', require('./uploads'));
 router.use('/syllabus', require('./syllabus'));
 router.use('/roadmap', require('./roadmapPlan'));
+router.use('/ai', require('./aiAdmin'));
 router.use('/reports', require('./reports'));
 router.use('/tests', require('./testBuilder'));
 
 /* ---------- People ---------- */
+
+/**
+ * Safe student delete (admin). A student who has fee, payment, admission, test or evaluation records is never
+ * deleted (that would orphan money and exam records); the office makes the account Inactive instead.
+ * A student with none of those can be deleted; their personal progress rows are removed with them.
+ */
+const STUDENT_LINKS = [
+  ['fee records', 'Fee'],
+  ['payment screenshots', 'PaymentRequest'],
+  ['online payments', 'GatewayPayment'],
+  ['admissions', 'Admission'],
+  ['test attempts', 'Attempt'],
+  ['answer submissions', 'Submission'],
+  ['mentor notes', 'MentorNote'],
+];
+const STUDENT_PERSONAL = ['Bookmark', 'LectureProgress', 'StudyLog', 'TopicProgress', 'SyllabusProgress', 'StudentMilestone', 'AiChat']; // AI usage logs are kept: they count toward the shared daily quota
+router.delete(
+  '/students/:id',
+  authorize('admin'),
+  asyncHandler(async (req, res) => {
+    const student = await User.findOne({ _id: req.params.id, role: 'student' });
+    if (!student) throw new ApiError(404, 'Record not found');
+    const counts = await Promise.all(STUDENT_LINKS.map(([, m]) => (M[m] ? M[m].countDocuments({ student: student._id }) : 0)));
+    const linked = STUDENT_LINKS.map(([label], i) => counts[i] && `${counts[i]} ${label}`).filter(Boolean);
+    if (linked.length) {
+      throw new ApiError(409, `${student.name} has ${linked.join(', ')}. To keep these records, the student cannot be deleted. Set the status to Inactive instead.`);
+    }
+    await student.deleteOne();
+    await Promise.all(STUDENT_PERSONAL.filter((m) => M[m]).map((m) => M[m].deleteMany({ student: student._id })));
+    audit(req, 'delete', 'Student', student);
+    res.json({ success: true, message: 'Deleted successfully' });
+  })
+);
 const userPrepare = (data, req, doc) => {
   const d = { ...data };
   ['email', 'phone', 'batch', 'dob'].forEach((k) => {
@@ -93,7 +147,8 @@ router.get(
     ]);
     const percents = attempts.filter((a) => a.test?.totalMarks).map((a) => (a.score / a.test.totalMarks) * 100);
     const avgPercent = percents.length ? Math.round(percents.reduce((s, p) => s + p, 0) / percents.length) : 0;
-    res.json({ success: true, data: { student, fee, attempts, submissions, notes, stats: { avgPercent, attempts: attempts.length } } });
+    // fee details are admin-only (role policy)
+    res.json({ success: true, data: { student, fee: req.user.role === 'admin' ? fee : undefined, attempts, submissions, notes, stats: { avgPercent, attempts: attempts.length } } });
   })
 );
 
@@ -178,9 +233,66 @@ router.use(
 );
 
 /* ---------- Academics ---------- */
+/** Batch setup page: everything linked to one batch, with counts (documents, tests, materials, roadmap, live classes, students) */
+router.get(
+  '/batches/:id/overview',
+  asyncHandler(async (req, res) => {
+    const batch = await M.Batch.findById(req.params.id);
+    if (!batch) throw new ApiError(404, 'Batch not found');
+    const b = batch._id;
+    const own = { batch: b };
+    const [docs, tests, materials, quarters, live, students, syllabi, common] = await Promise.all([
+      M.BatchDocument.aggregate([{ $match: own }, { $group: { _id: '$kind', n: { $sum: 1 } } }]),
+      M.Test.find(own).select('title type status scheduledAt questions totalMarks').sort('-createdAt').limit(100),
+      M.Material.aggregate([{ $match: own }, { $group: { _id: '$type', n: { $sum: 1 } } }]),
+      M.Quarter.countDocuments(own),
+      M.LiveClass.countDocuments(own),
+      User.countDocuments({ role: 'student', batch: b }),
+      M.Syllabus.find({ batches: b }).select('name status'),
+      // content without a batch is shown to every batch
+      Promise.all([M.Test.countDocuments({ batch: null }), M.Material.countDocuments({ batch: null }), M.Quarter.countDocuments({ batch: null }), M.Syllabus.countDocuments({ $or: [{ batches: { $exists: false } }, { batches: { $size: 0 } }] })]),
+    ]);
+    const byKey = (rows) => Object.fromEntries(rows.map((r) => [r._id, r.n]));
+    res.json({
+      success: true,
+      data: {
+        batch,
+        documents: byKey(docs),
+        tests,
+        materials: byKey(materials),
+        quarters,
+        liveClasses: live,
+        students,
+        syllabi,
+        shared: { tests: common[0], materials: common[1], quarters: common[2], syllabi: common[3] },
+      },
+    });
+  })
+);
+
+router.use(
+  '/batch-documents',
+  resource({ Model: M.BatchDocument, searchFields: ['title', 'section', 'fileName'], filterFields: ['batch', 'kind', 'isPublished'], populate: [{ path: 'batch', select: 'name' }], sort: 'kind section order createdAt' })
+);
+
 router.use(
   '/batches',
-  resource({ Model: M.Batch, searchFields: ['name', 'code'], filterFields: ['status'], sort: '-startDate' })
+  resource({
+    Model: M.Batch, searchFields: ['name', 'code'], filterFields: ['status'], sort: '-startDate', populate: [{ path: 'teachers', select: 'name' }],
+    // only an admin decides which teachers are in charge of a batch
+    prepare: (d, req, doc) => {
+      const out = { ...d };
+      // fee breakdown: drop rows left completely empty in the form
+      if (out.feeHeads !== undefined) {
+        out.feeHeads = (Array.isArray(out.feeHeads) ? out.feeHeads : [])
+          .filter((h) => h && (String(h.name || '').trim() || Number(h.amount) > 0))
+          .map((h) => ({ name: String(h.name || '').trim(), amount: Number(h.amount) || 0, gstRate: Number(h.gstRate) || 0 }));
+      }
+      if (req.user.role !== 'admin') delete out.teachers;
+      else if (out.teachers !== undefined) out.teachers = (Array.isArray(out.teachers) ? out.teachers : []).filter(Boolean).map((t) => (t && t._id) || t);
+      return out;
+    },
+  })
 );
 
 const noEmpty = (d, keys) => {
@@ -254,7 +366,47 @@ router.use(
     filterFields: ['batch'],
     populate: [{ path: 'batch', select: 'name' }],
     sort: 'order',
+    prepare: (d) => {
+      const o = { ...d, batch: d.batch || undefined, startsAt: d.startsAt || undefined, endsAt: d.endsAt || undefined };
+      // display settings: blank fields fall back to the defaults, so a half-filled form never stores nulls
+      if (d.display && typeof d.display === 'object') {
+        const defaults = new M.AppPopup().display.toObject();
+        const given = Object.fromEntries(Object.entries(d.display).filter(([k, v]) => k in defaults && v !== '' && v !== null && v !== undefined));
+        o.display = { ...defaults, ...given };
+      }
+      return o;
+    },
+  })
+);
+
+/* Launch pop-ups shown when the student app opens */
+router.use(
+  '/popups',
+  resource({
+    Model: M.AppPopup,
+    searchFields: ['title.en', 'title.gu', 'title.hi'],
+    filterFields: ['batch'],
+    populate: [{ path: 'batch', select: 'name' }],
+    sort: 'order',
     prepare: (d) => ({ ...d, batch: d.batch || undefined, startsAt: d.startsAt || undefined, endsAt: d.endsAt || undefined }),
+  })
+);
+
+/* Live classes: schedule + stream link (plays inside the student app) */
+router.use(
+  '/live-classes',
+  resource({
+    Model: M.LiveClass,
+    searchFields: ['title.en', 'title.gu', 'title.hi', 'instructor'],
+    filterFields: ['batch', 'subject', 'state'],
+    populate: [{ path: 'batch', select: 'name' }, { path: 'subject', select: 'name' }, { path: 'recording', select: 'title' }],
+    sort: '-scheduledAt',
+    prepare: (d) => {
+      const url = String(d.streamUrl || '').trim();
+      if (url && !/^https?:\/\//i.test(url)) throw new ApiError(400, 'The stream link must start with https://');
+      return { ...d, streamUrl: url, batch: d.batch || undefined, subject: d.subject || undefined, recording: d.recording || undefined, endsAt: d.endsAt || undefined };
+    },
+    afterSave: (doc, req) => req.method === 'POST' && autoNotify.live(doc, req),
   })
 );
 
@@ -275,7 +427,7 @@ router.use(
   resource({
     Model: M.Question,
     searchFields: ['question.en', 'question.gu', 'question.hi', 'tags'],
-    filterFields: ['subject', 'chapter', 'topic', 'difficulty', 'type', 'status', 'language'],
+    filterFields: ['subject', 'chapter', 'topic', 'difficulty', 'type', 'status', 'language', 'practice'],
     populate: [
       { path: 'subject', select: 'name paper' },
       { path: 'chapter', select: 'name' },
@@ -326,7 +478,8 @@ router.use(
       }
       if (doc && doc.items && doc.items.length) {
         // once published the paper is frozen; only schedule / status / audience can still change
-        ['picks', 'questions', 'sections', 'blueprint', 'mode', 'topics', 'totalMarks', 'durationMinutes', 'negativeMarking', 'language'].forEach((k) => delete o[k]);
+        // (original-paper tests change their key / files through PUT /tests/:id/document, which re-marks attempts)
+        ['picks', 'questions', 'sections', 'blueprint', 'mode', 'topics', 'totalMarks', 'durationMinutes', 'negativeMarking', 'language', 'paper', 'format'].forEach((k) => delete o[k]);
         if (o.status === 'draft') {
           if (await M.Attempt.exists({ test: doc._id })) throw new ApiError(409, 'Students have already attempted this test, so it cannot go back to draft. Close it or duplicate it.');
           o.items = [];
@@ -373,6 +526,7 @@ router.use(
       { path: 'batch', select: 'name' },
     ],
     prepare: (d) => noEmpty(d, ['batch', 'subject', 'chapter', 'topic']),
+    afterSave: (doc, req) => req.method === 'POST' && autoNotify.material(doc, req),
   })
 );
 
@@ -430,6 +584,7 @@ router.use(
       publishAt: d.publishAt || doc?.publishAt || new Date(),
       createdBy: doc?.createdBy || req.user._id,
     }),
+    afterSave: (doc, req) => req.method === 'POST' && autoNotify.notice(doc, req),
   })
 );
 
@@ -440,9 +595,10 @@ router.use(
     dateField: 'startAt',
     searchFields: ['title.en', 'title.gu', 'title.hi', 'speaker'],
     filterFields: ['type', 'batch'],
-    populate: [{ path: 'batch', select: 'name' }],
+    populate: [{ path: 'batch', select: 'name' }, { path: 'material', select: 'title type' }, { path: 'liveClass', select: 'title scheduledAt' }],
     sort: '-startAt',
-    prepare: (d) => ({ ...d, batch: d.batch || undefined, endAt: d.endAt || undefined }),
+    prepare: (d) => ({ ...d, batch: d.batch || undefined, endAt: d.endAt || undefined, material: d.material || undefined, liveClass: d.liveClass || undefined, remindMinutes: ['', 'none', null].includes(d.remindMinutes) ? undefined : d.remindMinutes }),
+    afterSave: (doc, req) => req.method === 'POST' && autoNotify.event(doc, req),
   })
 );
 
@@ -507,19 +663,14 @@ router.delete('/fees/:id', authorize('admin'), feeCrud.remove);
 router.post(
   '/fees/:id/payments',
   asyncHandler(async (req, res) => {
-    const fee = await M.Fee.findById(req.params.id);
-    if (!fee) throw new ApiError(404, 'Fee record not found');
-    const amount = Number(req.body.amount);
-    if (!amount || amount < 1) throw new ApiError(400, 'Enter a valid amount');
-    if (amount > fee.dueAmount) throw new ApiError(400, `Amount exceeds the due balance (${fee.dueAmount})`);
-    fee.payments.push({
-      amount,
+    // balance check + credit in one atomic step (a double click cannot record the payment twice past the balance)
+    const fee = await creditFee(req.params.id, {
+      amount: Number(req.body.amount),
       date: req.body.date || new Date(),
       mode: req.body.mode || 'cash',
       reference: req.body.reference,
       note: req.body.note,
     });
-    await fee.save();
     const full = await M.Fee.findById(fee._id).populate(feeCfg.populate);
     res.status(201).json({ success: true, message: 'Payment recorded', data: full });
   })
@@ -543,6 +694,101 @@ router.use(
   '/payment-accounts',
   resource({ Model: M.PaymentAccount, searchFields: ['label', 'upiId', 'holderName'], filterFields: ['app', 'isActive'], sort: 'order' }, { write: ['admin'] })
 );
+
+/* Current affairs: feeds the admin configures (YouTube playlists, news RSS), what they pulled in, and curated newspaper / book links */
+const caService = require('../services/currentAffairs');
+router.post(
+  '/ca-sources/refresh-all',
+  asyncHandler(async (req, res) => {
+    await caService.refreshAll();
+    res.json({ success: true, message: 'Refreshed' });
+  })
+);
+router.post(
+  '/ca-sources/:id/refresh',
+  asyncHandler(async (req, res) => {
+    const src = await M.CurrentAffairsSource.findById(req.params.id);
+    if (!src) throw new ApiError(404, 'Source not found');
+    await caService.refreshSource(src);
+    res.json({ success: true, message: src.lastError ? `Could not read this feed: ${src.lastError}` : 'Refreshed', data: src });
+  })
+);
+router.use(
+  '/ca-sources',
+  resource({
+    Model: M.CurrentAffairsSource,
+    searchFields: ['title', 'url'],
+    filterFields: ['kind', 'category', 'language', 'isActive'],
+    sort: 'category title',
+    // reject links we cannot read (or must not fetch) up front instead of failing silently every 3 hours
+    prepare: async (data) => {
+      if (data.url) {
+        data.url = String(data.url).trim();
+        if (data.kind === 'youtube') await caService.toYoutubeFeed(data.url);
+        else caService.assertPublicUrl(data.url);
+      }
+      return data;
+    },
+    // pull the new feed in the background so the admin does not wait for the other site
+    afterSave: (doc) => {
+      caService.refreshSource(doc).catch(() => {});
+    },
+  })
+);
+const caItemCrud = crud({
+  Model: M.CurrentAffairsItem,
+  filterFields: ['category', 'language', 'source', 'isHidden'],
+  searchFields: ['title', 'summary', 'sourceName'],
+  populate: [{ path: 'source', select: 'title' }],
+  dateField: 'publishedAt',
+  sort: '-publishedAt',
+  summary: async () => {
+    const [videos, news, hidden] = await Promise.all([
+      M.CurrentAffairsItem.countDocuments({ category: 'video', isHidden: false }),
+      M.CurrentAffairsItem.countDocuments({ category: 'news', isHidden: false }),
+      M.CurrentAffairsItem.countDocuments({ isHidden: true }),
+    ]);
+    return { videos, news, hidden };
+  },
+});
+router.get('/ca-items', caItemCrud.list);
+router.put('/ca-items/:id', caItemCrud.update);
+router.delete('/ca-items/:id', caItemCrud.remove);
+router.use(
+  '/reading-links',
+  resource({ Model: M.ReadingLink, searchFields: ['title', 'url', 'description'], filterFields: ['kind', 'language', 'isActive'], sort: 'kind order title' })
+);
+
+/* Online (Razorpay) payments: every UPI / card / netbanking / EMI attempt, with how it was paid */
+const gatewayCfg = {
+  Model: M.GatewayPayment,
+  filterFields: ['status', 'method', 'student'],
+  searchFields: ['paymentId', 'orderId', 'vpa', 'bank'],
+  populate: [{ path: 'student', select: 'name rollNo phone batch', populate: { path: 'batch', select: 'name' } }],
+  dateField: 'createdAt',
+  sort: '-createdAt',
+  summary: async (filter) => {
+    const paid = { ...filter, status: 'paid' };
+    delete paid.method;
+    const [tot, byMethod, failed] = await Promise.all([
+      M.GatewayPayment.aggregate([{ $match: paid }, { $group: { _id: null, amount: { $sum: '$amount' }, fee: { $sum: '$gatewayFee' }, count: { $sum: 1 } } }]),
+      M.GatewayPayment.aggregate([{ $match: paid }, { $group: { _id: { $cond: ['$emi', 'emi', '$method'] }, amount: { $sum: '$amount' }, count: { $sum: 1 } } }, { $sort: { amount: -1 } }]),
+      M.GatewayPayment.countDocuments({ ...filter, status: 'failed' }),
+    ]);
+    const t = tot[0] || { amount: 0, fee: 0, count: 0 };
+    return {
+      collected: t.amount,
+      count: t.count,
+      gatewayFee: Math.round(t.fee * 100) / 100,
+      net: Math.round((t.amount - t.fee) * 100) / 100,
+      failed,
+      byMethod: byMethod.map((m) => ({ method: m._id || 'other', amount: m.amount, count: m.count })),
+    };
+  },
+};
+const gatewayCrud = crud(gatewayCfg);
+router.get('/gateway-payments', gatewayCrud.list);
+router.get('/gateway-payments/:id', gatewayCrud.get);
 
 const proofCfg = {
   Model: M.PaymentRequest,
@@ -581,23 +827,34 @@ router.post(
     const { action, remark } = req.body;
     if (!['approve', 'reject'].includes(action)) throw new ApiError(400, 'Invalid action');
 
+    let fee;
+    let amount;
     if (action === 'approve') {
-      const fee = pr.fee
+      fee = pr.fee
         ? await M.Fee.findById(pr.fee)
         : await M.Fee.findOne({ student: pr.student, dueAmount: { $gt: 0 } }).sort('-createdAt');
       if (!fee) throw new ApiError(400, 'This student has no fee record with a balance. Create a fee plan first.');
-      const amount = Number(req.body.amount) || pr.amount;
+      amount = Number(req.body.amount) || pr.amount;
       if (amount > fee.dueAmount) throw new ApiError(400, `Amount exceeds the due balance (${fee.dueAmount})`);
-      fee.payments.push({ amount, date: pr.paidOn, mode: 'upi', reference: pr.reference, note: pr.note || 'Offline payment (screenshot verified)' });
-      await fee.save();
-      pr.fee = fee._id;
-      pr.amount = amount;
     }
-    pr.status = action === 'approve' ? 'approved' : 'rejected';
-    pr.remark = remark;
-    pr.reviewedBy = req.user._id;
-    pr.reviewedAt = new Date();
-    await pr.save();
+
+    // Claim the request atomically: only one of two simultaneous clicks gets past this line
+    const claimed = await M.PaymentRequest.findOneAndUpdate(
+      { _id: pr._id, status: 'pending' },
+      { $set: { status: action === 'approve' ? 'approved' : 'rejected', remark, reviewedBy: req.user._id, reviewedAt: new Date(), ...(fee ? { fee: fee._id, amount } : {}) } },
+      { returnDocument: 'after' }
+    );
+    if (!claimed) throw new ApiError(409, 'This payment was already reviewed');
+
+    if (action === 'approve') {
+      try {
+        await creditFee(fee._id, { amount, date: pr.paidOn, mode: 'upi', reference: pr.reference, note: pr.note || 'Offline payment (screenshot verified)' });
+      } catch (e) {
+        // the money could not be recorded (e.g. the balance changed a moment ago): put the request back to pending
+        await M.PaymentRequest.updateOne({ _id: pr._id }, { $set: { status: 'pending', fee: pr.fee, amount: pr.amount }, $unset: { reviewedBy: 1, reviewedAt: 1, remark: 1 } });
+        throw e;
+      }
+    }
     const full = await M.PaymentRequest.findById(pr._id).populate(proofCfg.populate);
     res.json({ success: true, message: action === 'approve' ? 'Payment approved and recorded' : 'Payment rejected', data: full });
   })
@@ -653,44 +910,61 @@ router.post(
       const password = String(req.body.password || '').trim() || makePassword();
       if (password.length < 6) throw new ApiError(400, 'Password must be at least 6 characters');
 
+      // Claim the admission atomically so two simultaneous approvals cannot create two accounts / fee records
+      const claimed = await M.Admission.findOneAndUpdate(
+        { _id: adm._id, status: 'pending' },
+        { $set: { status: 'approved', remark, reviewedBy: req.user._id, reviewedAt: new Date() } }
+      );
+      if (!claimed) throw new ApiError(409, 'This admission was already reviewed');
+      const unclaim = () => M.Admission.updateOne({ _id: adm._id }, { $set: { status: 'pending' }, $unset: { reviewedBy: 1, reviewedAt: 1, remark: 1 } });
+
       const start = new Date();
       const end = new Date(start);
       end.setFullYear(end.getFullYear() + years);
-      const student = await User.create({
-        name: adm.fullName,
-        phone: adm.whatsapp,
-        email: adm.email,
-        password,
-        role: 'student',
-        batch: adm.batch?._id,
-        dob: adm.birthDate,
-        caste: adm.caste,
-        education: adm.education,
-        address: adm.currentAddress,
-        nativePlace: adm.nativePlace,
-        city: adm.nativePlace,
-        guardianPhone: adm.parentPhone1,
-        guardianPhone2: adm.parentPhone2,
-        parentJob: adm.parentJob,
-        avatar: adm.photo,
-        subscriptionStart: start,
-        subscriptionEnd: end,
-      });
-      const total = Math.max(Number(adm.batch?.totalFee) || 0, amount);
-      await M.Fee.create({
-        student: student._id,
-        batch: adm.batch?._id,
-        totalAmount: total,
-        payments: [{ amount, date: adm.payment?.paidOn || start, mode: 'upi', reference: adm.payment?.reference, note: `Admission ${adm.formNo} (screenshot verified)` }],
-      });
-      adm.student = student._id;
+      let student;
+      try {
+        student = await User.create({
+          name: adm.fullName,
+          phone: adm.whatsapp,
+          email: adm.email,
+          password,
+          role: 'student',
+          batch: adm.batch?._id,
+          dob: adm.birthDate,
+          caste: adm.caste,
+          education: adm.education,
+          address: adm.currentAddress,
+          nativePlace: adm.nativePlace,
+          city: adm.nativePlace,
+          guardianPhone: adm.parentPhone1,
+          guardianPhone2: adm.parentPhone2,
+          parentJob: adm.parentJob,
+          avatar: adm.photo,
+          subscriptionStart: start,
+          subscriptionEnd: end,
+        });
+        const total = Math.max(Number(adm.batch?.totalFee) || 0, amount);
+        await M.Fee.create({
+          student: student._id,
+          batch: adm.batch?._id,
+          totalAmount: total,
+          payments: [{ amount, date: adm.payment?.paidOn || start, mode: 'upi', reference: adm.payment?.reference, note: `Admission ${adm.formNo} (screenshot verified)` }],
+        });
+      } catch (e) {
+        // undo a half-finished approval so the office can simply try again
+        if (student) await User.deleteOne({ _id: student._id });
+        await unclaim();
+        throw e;
+      }
+      await M.Admission.updateOne({ _id: adm._id }, { $set: { student: student._id } });
       credentials = { loginId: student.phone, password, rollNo: student.rollNo, subscriptionEnd: end };
+    } else {
+      const claimed = await M.Admission.findOneAndUpdate(
+        { _id: adm._id, status: 'pending' },
+        { $set: { status: 'rejected', remark, reviewedBy: req.user._id, reviewedAt: new Date() } }
+      );
+      if (!claimed) throw new ApiError(409, 'This admission was already reviewed');
     }
-    adm.status = action === 'approve' ? 'approved' : 'rejected';
-    adm.remark = remark;
-    adm.reviewedBy = req.user._id;
-    adm.reviewedAt = new Date();
-    await adm.save();
     const full = await M.Admission.findById(adm._id).populate(admissionPopulate);
     res.json({ success: true, message: action === 'approve' ? 'Admission approved. Student account created.' : 'Admission rejected', data: full, credentials });
   })
@@ -721,12 +995,14 @@ router.put(
 router.get(
   '/notifications',
   asyncHandler(async (req, res) => {
+    // admissions and payment screenshots are admin-only (role policy): a teacher only sees answer submissions
+    const isAdmin = req.user.role === 'admin';
     const [admissions, proofs, answers, nAdm, nPay, nAns] = await Promise.all([
-      M.Admission.find({ status: 'pending' }).sort('-createdAt').limit(10).select('fullName formNo createdAt payment.amount'),
-      M.PaymentRequest.find({ status: 'pending' }).sort('-createdAt').limit(10).populate('student', 'name rollNo').select('student amount createdAt'),
+      isAdmin ? M.Admission.find({ status: 'pending' }).sort('-createdAt').limit(10).select('fullName formNo createdAt payment.amount') : [],
+      isAdmin ? M.PaymentRequest.find({ status: 'pending' }).sort('-createdAt').limit(10).populate('student', 'name rollNo').select('student amount createdAt') : [],
       M.Submission.find({ status: 'pending' }).sort('-createdAt').limit(10).populate('student', 'name rollNo').select('student paper createdAt'),
-      M.Admission.countDocuments({ status: 'pending' }),
-      M.PaymentRequest.countDocuments({ status: 'pending' }),
+      isAdmin ? M.Admission.countDocuments({ status: 'pending' }) : 0,
+      isAdmin ? M.PaymentRequest.countDocuments({ status: 'pending' }) : 0,
       M.Submission.countDocuments({ status: 'pending' }),
     ]);
     const items = [
@@ -760,11 +1036,22 @@ router.put(
       supportWhatsapp: str(b.supportWhatsapp),
       supportEmail: str(b.supportEmail),
       supportHours: str(b.supportHours),
+      /** printed on fee receipts (optional): GST number and office address */
+      gstin: str(b.gstin).toUpperCase(),
+      receiptAddress: str(b.receiptAddress),
+      /** "Follow us" icons in the student app side menu, and the text used by Share */
+      socialTelegram: str(b.socialTelegram),
+      socialWhatsapp: str(b.socialWhatsapp),
+      socialYoutube: str(b.socialYoutube),
+      socialInstagram: str(b.socialInstagram),
+      socialWebsite: str(b.socialWebsite),
+      shareText: str(b.shareText),
       privacy: String(b.privacy || ''),
       terms: String(b.terms || ''),
       quotes: (Array.isArray(b.quotes) ? b.quotes : String(b.quotes || '').split('\n')).map(str).filter(Boolean).slice(0, 100),
     };
     if (value.examDate && Number.isNaN(value.examDate.getTime())) throw new ApiError(400, 'Enter a valid exam date');
+    if (value.gstin && !/^[0-9]{2}[A-Z0-9]{13}$/.test(value.gstin)) throw new ApiError(400, 'GSTIN must be 15 characters, e.g. 24ABCDE1234F1Z5');
     await M.Setting.findOneAndUpdate({ key: 'app' }, { value }, { upsert: true, new: true });
     res.json({ success: true, message: 'Saved', data: value });
   })

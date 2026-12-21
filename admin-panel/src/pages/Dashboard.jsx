@@ -4,13 +4,14 @@ import {
   Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
 import {
-  ArrowRight, BookOpen, CalendarDays, ChevronRight, CircleHelp, ClipboardList, FileText, IndianRupee, Images, Layers, Megaphone, PenLine, SquarePen, UserPlus, Users, Wallet,
+  Award, CalendarCheck, ClipboardPen, GraduationCap, UserSearch, ArrowRight, BookOpen, CalendarDays, ChevronRight, CircleHelp, ClipboardList, FileText, IndianRupee, Images, Layers, Megaphone, PenLine, SquarePen, UserPlus, Users, Wallet,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import api, { errMsg } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { Avatar, Badge, Card, EnumBadge, PageLoader, StatCard, EmptyState } from '../components/ui';
 import { cx, fmtDate, fmtMoney, loc, timeAgo } from '../utils/format';
+import { ActivityBatchCard } from './Activity';
 
 const COLORS = { brand: '#ea6a0f', gold: '#f3e3d3', green: '#f08a24', slate: '#e2e8f0' };
 
@@ -52,7 +53,7 @@ const moneyShort = (v) => (v >= 100000 ? `${(v / 100000).toFixed(1)}L` : v >= 10
 
 export default function Dashboard() {
   const { t, i18n } = useTranslation();
-  const { user } = useAuth();
+  const { user, isAdmin } = useAuth();
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
 
@@ -80,7 +81,11 @@ export default function Dashboard() {
   if (error) return <EmptyState title={t('common.error')} description={error} />;
   if (!data) return <PageLoader />;
 
-  const { counts, fees, attempts } = data;
+  const { counts, attempts } = data;
+  const att = data.attendanceToday || {};
+  // fee figures are admin-only: the API sends fees = null to teachers
+  const showFees = isAdmin && !!data.fees;
+  const fees = data.fees || { total: 0, collected: 0, pending: 0 };
   const monthCollected = data.monthlyCollection?.length ? data.monthlyCollection[data.monthlyCollection.length - 1].amount : 0;
   const collectedShown = feePeriod === 'month' ? monthCollected : fees.collected;
   const feeSum = collectedShown + fees.pending;
@@ -93,13 +98,15 @@ export default function Dashboard() {
   const quick = [
     { to: '/students', icon: UserPlus, label: t('dash.addStudent'), sub: t('dash.addStudentSub') },
     { to: '/tests', icon: ClipboardList, label: t('dash.createTest'), sub: t('dash.createTestSub') },
+    { to: '/attendance', icon: CalendarCheck, label: t('mod.dash.markAttendance'), sub: t('mod.dash.markAttendanceSub') },
     { to: '/questions', icon: CircleHelp, label: t('dash.addQuestion'), sub: t('dash.addQuestionSub') },
+    { to: '/materials', icon: FileText, label: t('dash.addMaterial'), sub: t('dash.addMaterialSub') },
+    { to: '/assignments?new=1', icon: ClipboardPen, label: t('mod.dash.createAssignment'), sub: t('mod.dash.createAssignmentSub') },
     { to: '/notices', icon: Megaphone, label: t('dash.postNotice'), sub: t('dash.postNoticeSub') },
     { to: '/fees', icon: Wallet, label: t('dash.recordFee'), sub: t('dash.recordFeeSub') },
     { to: '/events', icon: CalendarDays, label: t('dash.addEvent'), sub: t('dash.addEventSub') },
-    { to: '/materials', icon: FileText, label: t('dash.addMaterial'), sub: t('dash.addMaterialSub') },
     { to: '/banners', icon: Images, label: t('dash.addBanner'), sub: t('dash.addBannerSub') },
-  ];
+  ].filter((q) => showFees || q.to !== '/fees');
 
   const ACT = {
     student: { icon: UserPlus, tone: 'bg-emerald-50 text-emerald-600', to: (a) => `/students?q=${encodeURIComponent(a.title || '')}` },
@@ -134,15 +141,29 @@ export default function Dashboard() {
         </div>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
         <StatCard to="/students" icon={Users} label={t('dash.totalStudents')} value={counts.totalStudents} hint={t('dash.activeStudents', { count: counts.activeStudents })} />
-        <StatCard to="/fees" icon={IndianRupee} tone="green" label={t('dash.feesCollected')} value={fmtMoney(fees.collected)} hint={`${t('dash.feesTotal')}: ${fmtMoney(fees.total)}`} />
-        <StatCard to="/fees?status=pending" icon={Wallet} tone="amber" label={t('dash.feesPending')} value={fmtMoney(fees.pending)} />
+        {showFees && <StatCard to="/fees" icon={IndianRupee} tone="green" label={t('dash.feesCollected')} value={fmtMoney(fees.collected)} hint={`${t('dash.feesTotal')}: ${fmtMoney(fees.total)}`} />}
+        {showFees && <StatCard to="/fees?status=pending" icon={Wallet} tone="amber" label={t('dash.feesPending')} value={fmtMoney(fees.pending)} />}
         <StatCard to="/evaluations?status=pending" icon={SquarePen} tone="violet" label={t('dash.pendingEval')} value={counts.pendingEvaluations} />
         <StatCard to="/batches" icon={Layers} tone="blue" label={t('dash.batches')} value={counts.batches} />
         <StatCard to="/tests" icon={FileText} tone="rose" label={t('dash.tests')} value={counts.tests} hint={t('dash.attempts', { count: attempts.total })} />
         <StatCard to="/questions" icon={CircleHelp} tone="violet" label={t('dash.questions')} value={counts.questions} />
         <StatCard to="/materials" icon={BookOpen} tone="teal" label={t('dash.materials')} value={counts.materials} />
+      </div>
+
+      {/* new modules: attendance, exams, assignments, enquiries (all live API values) */}
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
+        <StatCard
+          to="/attendance?tab=today" icon={CalendarCheck} tone="green" label={t('mod.dash.todayAttendance')}
+          value={att.percentage != null ? `${att.percentage}%` : t('mod.dash.notMarkedYet')}
+          hint={`${t('mod.att.summary', { p: att.present || 0, a: att.absent || 0, l: att.leave || 0 })} · ${t('mod.dash.batchesMarked', { a: att.batchesMarked || 0, b: att.batches || 0 })}`}
+        />
+        <StatCard to="/tests" icon={GraduationCap} tone="blue" label={t('mod.dash.upcomingExams')} value={data.exams?.upcoming ?? 0} />
+        <StatCard to="/assignments" icon={ClipboardPen} tone="violet" label={t('mod.dash.pendingChecks')} value={data.assignments?.pendingChecks ?? 0} hint={`${t('mod.dash.openN', { n: data.assignments?.open ?? 0 })} · ${t('mod.dash.lateN', { n: data.assignments?.late ?? 0 })}`} />
+        {data.enquiries && (
+          <StatCard to={data.enquiries.dueToday ? '/enquiries?due=1' : '/enquiries?status=new'} icon={UserSearch} tone="amber" label={t('mod.dash.enquiries')} value={data.enquiries.total} hint={`${t('mod.dash.newN', { n: data.enquiries.new })} · ${t('mod.dash.dueN', { n: data.enquiries.dueToday })}`} />
+        )}
       </div>
 
       <div className="grid items-start gap-4 xl:grid-cols-3">
@@ -250,6 +271,7 @@ export default function Dashboard() {
           </div>
         </div>
 
+        {showFees && (
         <Card
           title={t('dash.feeStatus')}
           action={
@@ -294,7 +316,10 @@ export default function Dashboard() {
             ))}
           </ul>
         </Card>
+        )}
       </div>
+
+      {isAdmin && <ActivityBatchCard />}
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Card title={t('dash.byBatch')}>
@@ -311,6 +336,7 @@ export default function Dashboard() {
           </div>
         </Card>
 
+        {showFees && (
         <Card title={t('dash.collection')}>
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
@@ -329,6 +355,40 @@ export default function Dashboard() {
               </AreaChart>
             </ResponsiveContainer>
           </div>
+        </Card>
+        )}
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card title={t('mod.dash.batchPerf')} action={<Link to="/reports" className="text-xs font-medium text-brand-700 hover:underline">{t('common.viewAll')}</Link>}>
+          {!data.batchPerformance?.length ? <p className="py-6 text-center text-sm text-slate-500">{t('mod.dash.noAttempts')}</p> : (
+            <ul className="space-y-3">
+              {data.batchPerformance.map((b) => (
+                <li key={b.batchId}>
+                  <Link to="/reports" className="block">
+                    <div className="flex items-center justify-between text-sm"><span className="font-medium text-slate-800">{b.batch || '—'}</span><span className="font-semibold text-slate-900">{b.average}%</span></div>
+                    <div className="mt-1 h-2 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-brand-500" style={{ width: `${Math.min(100, Math.max(0, b.average || 0))}%` }} /></div>
+                    <p className="mt-0.5 text-xs text-slate-500">{t('mod.dash.attempts', { n: b.attempts })} · {b.students} {t('mod.att.students')}</p>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+        <Card title={t('mod.dash.topStudents')} bodyClass="p-0">
+          {!data.topStudents?.length ? <p className="py-6 text-center text-sm text-slate-500">{t('mod.dash.noAttempts')}</p> : (
+            <ul className="divide-y divide-slate-100">
+              {data.topStudents.map((st, i) => (
+                <li key={st._id}>
+                  <Link to={`/students/${st._id}`} className="flex items-center gap-3 px-4 py-2.5 hover:bg-slate-50">
+                    <span className={cx('inline-flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold', i === 0 ? 'bg-gold-100 text-gold-600' : 'bg-slate-100 text-slate-600')}>{i === 0 ? <Award className="h-4 w-4" /> : i + 1}</span>
+                    <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium text-slate-900">{st.name}</span><span className="block text-xs text-slate-500">{st.rollNo} · {t('mod.dash.attempts', { n: st.attempts })}</span></span>
+                    <span className="text-sm font-semibold text-slate-900">{st.average}%</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
         </Card>
       </div>
 

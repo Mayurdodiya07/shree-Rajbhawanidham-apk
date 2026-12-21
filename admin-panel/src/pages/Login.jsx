@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
-import { Eye, EyeOff, GraduationCap, LockKeyhole, Mail, Smartphone, Target, Users } from 'lucide-react';
+import { Eye, EyeOff, LockKeyhole, Mail, Smartphone } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import toast from 'react-hot-toast';
 import { useAuth } from '../context/AuthContext';
@@ -56,12 +56,6 @@ export default function Login() {
 
   const onGoogle = (credential) => run(() => loginWithGoogle(credential));
 
-  const features = [
-    { icon: Target, text: t('auth.f1') },
-    { icon: GraduationCap, text: t('auth.f2') },
-    { icon: Users, text: t('auth.f3') },
-  ];
-
   return (
     <div className="grid min-h-screen lg:grid-cols-[1.05fr_1fr]">
       {/* Brand panel */}
@@ -88,17 +82,19 @@ export default function Login() {
         <div className="relative max-w-lg">
           <p className="mb-3 text-sm font-semibold uppercase tracking-widest text-gold-300">|| જય ભવાની ||</p>
           <h1 className="text-4xl font-bold leading-tight">{t('auth.heroTitle')}</h1>
-          <p className="mt-4 text-base leading-relaxed text-white/75">{t('auth.heroText')}</p>
-          <ul className="mt-8 space-y-3">
-            {features.map((x) => (
-              <li key={x.text} className="flex items-center gap-3 text-sm text-white/90">
-                <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-white/10">
-                  <x.icon className="h-[18px] w-[18px] text-gold-300" />
-                </span>
-                {x.text}
-              </li>
-            ))}
-          </ul>
+          {/* Bhagavad Gita 2.47 - two half-verses; each splits into its two quarters where the panel is narrow */}
+          <figure lang="sa" className="mt-10 border-l-2 border-gold-300/70 pl-6">
+            <p className="font-sanskrit text-base text-gold-300">॥ श्रीमद्भगवद्गीता ॥</p>
+            <blockquote className="mt-3 font-sanskrit text-[1.45rem] leading-[1.85] text-gold-50 xl:text-[1.6rem]">
+              <p>
+                <span className="block xl:inline">कर्मण्येवाधिकारस्ते </span>
+                <span className="block xl:inline">मा फलेषु कदाचन ।</span>
+              </p>
+              <p className="mt-1 xl:mt-0">
+                <span className="block xl:inline">मा कर्मफलहेतुर्भूर्मा </span>
+                <span className="block xl:inline">ते सङ्गोऽस्त्वकर्मणि ॥</span>
+              </p>
+            </blockquote>          </figure>
         </div>
 
         <p className="relative text-xs text-white/50">© {new Date().getFullYear()} {t('app.name')}</p>
@@ -178,6 +174,15 @@ export default function Login() {
             <GoogleSignIn onCredential={onGoogle} disabled={busy} />
 
             {import.meta.env.DEV && <p className="mt-4 text-center text-xs text-slate-400">{t('auth.demo')}</p>}
+
+            {/* the brand panel (with the full verse) is hidden below lg, so phones get it here */}
+            <figure lang="sa" className="mt-10 border-t border-orange-100 pt-6 text-center lg:hidden">
+              <p className="font-sanskrit text-sm text-brand-600">॥ श्रीमद्भगवद्गीता ॥</p>
+              <blockquote className="mt-2 font-sanskrit text-[1.05rem] leading-relaxed text-brand-900">
+                <p>कर्मण्येवाधिकारस्ते मा फलेषु कदाचन ।</p>
+                <p>मा कर्मफलहेतुर्भूर्मा ते सङ्गोऽस्त्वकर्मणि ॥</p>
+              </blockquote>
+            </figure>
           </form>
         </div>
       </main>

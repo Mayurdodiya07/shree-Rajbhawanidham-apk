@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/api.dart';
 import '../core/format.dart';
 import '../core/i18n.dart';
-import '../core/subject_images.dart';
+import '../widgets/subject_badge.dart';
 import '../core/theme.dart';
 import '../widgets/async_view.dart';
 import '../widgets/brand.dart';
@@ -78,7 +78,7 @@ class _RoadmapScreenState extends State<RoadmapScreen> {
       ));
       for (final w in weeks) {
         if (m != 0) {
-          out.add(Padding(padding: const EdgeInsets.only(top: 4), child: Text(w == 0 ? tr('wholeMonth') : tr('weekN', {'n': '$w'}), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: kMuted))));
+          out.add(Padding(padding: const EdgeInsets.only(top: 4), child: Text(w == 0 ? tr('wholeMonth') : tr('weekN', {'n': '$w'}), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: kMuted))));
         }
         for (final i in inMonth.where((x) => x['week'] == w)) {
           out.add(_PlanRow(item: i, color: color, onToggle: i['kind'] == 'test' ? null : () => _togglePlan(data, i)));
@@ -135,6 +135,10 @@ class _RoadmapScreenState extends State<RoadmapScreen> {
         final topicsTotal = quarters.fold<int>(0, (a, q) => a + (q['topics'] as List).length + _planTotal(data, q));
         final topicsDone = quarters.fold<int>(0, (a, q) => a + (q['topics'] as List).where((t) => data.done.contains('${q['_id']}:${(t as Map)['_id']}')).length + _planDone(data, q));
         final progress = topicsTotal == 0 ? 0.0 : topicsDone / topicsTotal;
+        // all three years together (shown separately so it is not confused with this year's progress)
+        final allTotal = data.quarters.fold<int>(0, (a, q) => a + (q['topics'] as List).length + _planTotal(data, q));
+        final allDone = data.quarters.fold<int>(0, (a, q) => a + (q['topics'] as List).where((t) => data.done.contains('${q['_id']}:${(t as Map)['_id']}')).length + _planDone(data, q));
+        final allPct = allTotal == 0 ? 0 : (allDone * 100 / allTotal).round();
         Map<String, dynamic>? nextQ;
         Map<String, dynamic>? nextT;
         for (final q in quarters) {
@@ -164,8 +168,8 @@ class _RoadmapScreenState extends State<RoadmapScreen> {
                         child: Stack(
                           alignment: Alignment.center,
                           children: [
-                            SizedBox.expand(child: CircularProgressIndicator(value: progress, strokeWidth: 7, color: kOrange, backgroundColor: const Color(0xFFFFE4D0))),
-                            Text('${(progress * 100).round()}%', style: const TextStyle(fontWeight: FontWeight.w900, color: kInk)),
+                            SizedBox.expand(child: CircularProgressIndicator(value: progress, strokeWidth: 7, color: kOrange, backgroundColor: kPeachStrong)),
+                            Text('${(progress * 100).round()}%', style: TextStyle(fontWeight: FontWeight.w900, color: kInk)),
                           ],
                         ),
                       ),
@@ -174,12 +178,12 @@ class _RoadmapScreenState extends State<RoadmapScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(tr('yearProgress', {'n': '$_year'}), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: kInk)),
+                            Text(tr('yearProgress', {'n': '$_year'}), style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: kInk)),
                             const SizedBox(height: 2),
-                            Text(tr('topicsDone', {'a': '$topicsDone', 'b': '$topicsTotal'}), style: const TextStyle(color: kMuted, fontSize: 13)),
+                            Text(tr('topicsDone', {'a': '$topicsDone', 'b': '$topicsTotal'}), style: TextStyle(color: kMuted, fontSize: 13)),
                             const SizedBox(height: 8),
-                            ClipRRect(borderRadius: BorderRadius.circular(6), child: LinearProgressIndicator(value: progress, minHeight: 6, color: kOrange, backgroundColor: const Color(0xFFFFE4D0))),
-                            if (timeline != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text(tr('timelineElapsed', {'p': '${(timeline * 100).round()}'}), style: const TextStyle(fontSize: 11.5, color: kMuted))),
+                            ClipRRect(borderRadius: BorderRadius.circular(6), child: LinearProgressIndicator(value: progress, minHeight: 6, color: kOrange, backgroundColor: kPeachStrong)),
+                            if (timeline != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text(tr('timelineElapsed', {'p': '${(timeline * 100).round()}'}), style: TextStyle(fontSize: 11.5, color: kMuted))),
                           ],
                         ),
                       ),
@@ -188,14 +192,34 @@ class _RoadmapScreenState extends State<RoadmapScreen> {
                 ),
               ),
             ],
+            if (allTotal > 0) ...[
+              const SizedBox(height: 10),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Row(children: [
+                      const Icon(Icons.public_rounded, size: 18, color: kAccentBlue),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text(tr('overallSyllabus'), style: TextStyle(fontWeight: FontWeight.w800, color: kInk))),
+                      Text('$allPct%', style: const TextStyle(fontWeight: FontWeight.w900, color: kAccentBlue)),
+                    ]),
+                    const SizedBox(height: 4),
+                    Text(tr('topicsDone', {'a': '$allDone', 'b': '$allTotal'}), style: TextStyle(color: kMuted, fontSize: 12.5)),
+                    const SizedBox(height: 8),
+                    ClipRRect(borderRadius: BorderRadius.circular(6), child: LinearProgressIndicator(value: allDone / allTotal, minHeight: 6, color: kAccentBlue, backgroundColor: const Color(0xFFE3ECFA))),
+                  ]),
+                ),
+              ),
+            ],
             if (nextT != null) ...[
               const SizedBox(height: 10),
               Card(
-                color: const Color(0xFFFFF7ED),
+                color: kPeachSoft,
                 child: ListTile(
                   leading: const Icon(Icons.flag_circle, color: kBrand, size: 30),
-                  title: Text(tr('nextTopic'), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: kMuted)),
-                  subtitle: Text('${nextT['subject'] ?? ''}', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: kInk)),
+                  title: Text(tr('nextTopic'), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: kMuted)),
+                  subtitle: Text('${nextT['subject'] ?? ''}', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: kInk)),
                   trailing: Text('Q${nextQ!['quarterNo']}', style: const TextStyle(fontWeight: FontWeight.w900, color: kBrand)),
                 ),
               ),
@@ -227,7 +251,7 @@ class _RoadmapScreenState extends State<RoadmapScreen> {
                           width: double.infinity,
                           margin: const EdgeInsets.only(top: 8),
                           padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(color: const Color(0xFFFFF7F0), borderRadius: BorderRadius.circular(10)),
+                          decoration: BoxDecoration(color: kPeachSoft, borderRadius: BorderRadius.circular(10)),
                           child: Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
@@ -243,10 +267,10 @@ class _RoadmapScreenState extends State<RoadmapScreen> {
                                 child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text('${t['subject'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.w700, color: kInk)),
+                              Text('${t['subject'] ?? ''}', style: TextStyle(fontWeight: FontWeight.w700, color: kInk)),
                               if (t['sources'] != null) ...[
                                 const SizedBox(height: 4),
-                                Text('${t['sources']}', style: const TextStyle(fontSize: 13, color: kMuted)),
+                                Text('${t['sources']}', style: TextStyle(fontSize: 13, color: kMuted)),
                               ],
                               if (t['target'] != null) ...[
                                 const SizedBox(height: 6),
@@ -283,17 +307,7 @@ class _TopicPicture extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final asset = defaultSubjectImage(text: subject);
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(10),
-      child: SizedBox(
-        width: 52,
-        height: 52,
-        child: asset != null
-            ? Image.asset(asset, fit: BoxFit.cover)
-            : Container(color: color.withValues(alpha: 0.14), child: Icon(Icons.menu_book_rounded, color: color)),
-      ),
-    );
+    return SubjectBadge(size: 52, text: subject);
   }
 }
 
@@ -319,7 +333,7 @@ class _PlanRow extends StatelessWidget {
       width: double.infinity,
       margin: const EdgeInsets.only(top: 6),
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-      decoration: BoxDecoration(color: const Color(0xFFFFF7F0), borderRadius: BorderRadius.circular(10)),
+      decoration: BoxDecoration(color: kPeachSoft, borderRadius: BorderRadius.circular(10)),
       child: Row(children: [
         if (isTest)
           Padding(padding: const EdgeInsets.all(8), child: Icon(done ? Icons.check_circle : Icons.assignment_outlined, color: done ? const Color(0xFF059669) : const Color(0xFF7C3AED)))
@@ -328,9 +342,9 @@ class _PlanRow extends StatelessWidget {
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(isTest ? loc(test?['title']) : loc(topic?['name']), style: TextStyle(fontWeight: FontWeight.w700, color: kInk, decoration: done && !isTest ? TextDecoration.lineThrough : null)),
-            if (where.isNotEmpty) Text(where, style: const TextStyle(fontSize: 12, color: kMuted)),
+            if (where.isNotEmpty) Text(where, style: TextStyle(fontSize: 12, color: kMuted)),
             Text(bits, style: TextStyle(fontSize: 11.5, color: color, fontWeight: FontWeight.w700)),
-            if ((item['note'] as String?)?.isNotEmpty ?? false) Text('${item['note']}', style: const TextStyle(fontSize: 12, color: kMuted)),
+            if ((item['note'] as String?)?.isNotEmpty ?? false) Text('${item['note']}', style: TextStyle(fontSize: 12, color: kMuted)),
           ]),
         ),
       ]),

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
@@ -6,14 +7,18 @@ import '../core/api.dart';
 import '../core/config.dart';
 import '../core/format.dart';
 import '../core/i18n.dart';
+import '../core/screen_protection.dart';
 import '../core/theme.dart';
+import 'calculator_screen.dart';
 import 'result_screen.dart';
 
 const _kMarked = Color(0xFF7C3AED);
 
 /// Timed test screen. Handles every auto-marked question type (single / multiple choice, true-false, fill in the blank,
 /// match the following, passage / image / assertion based) and sections. When every section has its own time limit the
-/// test runs section by section: a finished section cannot be reopened. Answers stay in memory and are sent once on submit.
+/// test runs section by section: a finished section cannot be reopened.
+/// The time limit is kept by the SERVER (remainingSeconds from /start); answers are auto-saved every few seconds, so a
+/// crash or lost connection never loses them, and after the deadline the server counts only answers saved in time.
 class TakeTestScreen extends StatefulWidget {
   const TakeTestScreen({super.key, required this.test});
   final Map<String, dynamic> test;
@@ -28,7 +33,11 @@ class _TakeTestScreenState extends State<TakeTestScreen> {
   final Map<String, dynamic> _answers = {}; // question id -> int | List<int> | String | List<int?>
   final Map<String, TextEditingController> _ctrls = {};
   final Set<String> _marked = {};
-  late final int _totalSeconds = (widget.test['durationMinutes'] as num).toInt() * 60;
+  late final int _totalSeconds = ((widget.test['remainingSeconds'] as num?) ?? (widget.test['durationMinutes'] as num) * 60).toInt();
+  late final bool _calculator = widget.test['allowCalculator'] == true;
+  Timer? _saver;
+  String _savedSig = '';
+  bool _saveFailed = false;
   late final DateTime _endsAt = DateTime.now().add(Duration(seconds: _totalSeconds));
   late final bool _timed = _sections.length > 1 && _sections.every((s) => ((s['durationMinutes'] as num?) ?? 0) > 0);
   DateTime? _secEndsAt;
@@ -48,6 +57,13 @@ class _TakeTestScreenState extends State<TakeTestScreen> {
   @override
   void initState() {
     super.initState();
+    // resume: answers auto-saved earlier for this attempt (app restarted / connection lost)
+    for (final a in ((widget.test['saved'] as List?) ?? const []).cast<Map<String, dynamic>>()) {
+      final id = '${a['question']}';
+      if (_questions.any((q) => q['_id'] == id)) _answers[id] = a['value'];
+    }
+    _savedSig = jsonEncode(_answers);
+    _saver = Timer.periodic(const Duration(seconds: 5), (_) => _autoSave());
     _left = _totalSeconds;
     if (_timed) {
       _sec = _questions.isEmpty ? 0 : _secOf(0);
@@ -107,8 +123,28 @@ class _TakeTestScreenState extends State<TakeTestScreen> {
     });
   }
 
+  /// Sends the answers to the server when they changed since the last save.
+  Future<void> _autoSave() async {
+    if (_submitting) return;
+    final sig = jsonEncode(_answers);
+    if (sig == _savedSig) return;
+    try {
+      await Api.instance.post('/student/tests/${widget.test['_id']}/save', {'answers': _answerList()});
+      _savedSig = sig;
+      if (_saveFailed && mounted) setState(() => _saveFailed = false);
+    } on ApiException {
+      if (!_saveFailed && mounted) setState(() => _saveFailed = true); // kept on the phone; sent again in 5 s
+    }
+  }
+
+  List<Map<String, dynamic>> _answerList() => [
+        for (final e in _answers.entries)
+          if (_isAnswered(e.key)) {'question': e.key, 'value': e.value},
+      ];
+
   @override
   void dispose() {
+    _saver?.cancel();
     _timer?.cancel();
     for (final c in _ctrls.values) {
       c.dispose();
@@ -157,20 +193,29 @@ class _TakeTestScreenState extends State<TakeTestScreen> {
     _timer?.cancel();
     try {
       final res = await Api.instance.post('/student/tests/${widget.test['_id']}/submit', {
-        'answers': [
-          for (final e in _answers.entries)
-            if (_isAnswered(e.key)) {'question': e.key, 'value': e.value},
-        ],
+        'answers': _answerList(),
         'timeTakenSeconds': _totalSeconds - _left,
       });
+      _saver?.cancel();
       if (!mounted) return;
       final id = (res['data'] as Map<String, dynamic>)['_id'] as String;
-      Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => ResultScreen(attemptId: id, justFinished: true)));
+      Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => SecureScreen(child: ResultScreen(attemptId: id, justFinished: true))));
     } on ApiException catch (e) {
       if (!mounted) return;
       setState(() => _submitting = false);
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
-      if (e.status == 409) Navigator.of(context).pop();
+      // already received (e.g. the first submit got through but its answer was lost): show that result
+      final stored = e.details is Map ? (e.details as Map)['attemptId'] : null;
+      if (e.status == 409 && stored != null) {
+        _saver?.cancel();
+        Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => SecureScreen(child: ResultScreen(attemptId: '$stored', justFinished: true))));
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.isNetwork && auto ? tr('submitRetrying') : e.message)));
+      if (e.status == 409) {
+        Navigator.of(context).pop();
+      } else if (e.isNetwork && auto) {
+        Future.delayed(const Duration(seconds: 8), () => mounted ? _submit(auto: true) : null); // time is up: keep trying
+      }
     }
   }
 
@@ -236,7 +281,7 @@ class _TakeTestScreenState extends State<TakeTestScreen> {
             Wrap(spacing: 14, runSpacing: 4, children: [
               _legend(kBrand, tr('answered'), filled: true),
               _legend(_kMarked, tr('markedForReview')),
-              _legend(const Color(0xFFD6D3D1), tr('notAnswered')),
+              _legend(kLine, tr('notAnswered')),
             ]),
             const SizedBox(height: 12),
             Flexible(
@@ -265,9 +310,9 @@ class _TakeTestScreenState extends State<TakeTestScreen> {
   }
 
   Widget _legend(Color c, String label, {bool filled = false}) => Row(mainAxisSize: MainAxisSize.min, children: [
-        Container(width: 14, height: 14, decoration: BoxDecoration(color: filled ? c : Colors.white, border: Border.all(color: c, width: 2), borderRadius: BorderRadius.circular(4))),
+        Container(width: 14, height: 14, decoration: BoxDecoration(color: filled ? c : kSurface, border: Border.all(color: c, width: 2), borderRadius: BorderRadius.circular(4))),
         const SizedBox(width: 5),
-        Text(label, style: const TextStyle(fontSize: 12, color: kMuted)),
+        Text(label, style: TextStyle(fontSize: 12, color: kMuted)),
       ]);
 
   Widget _paletteCell(int i, VoidCallback onTap) {
@@ -284,8 +329,8 @@ class _TakeTestScreenState extends State<TakeTestScreen> {
           height: 44,
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: answered ? kBrand : Colors.white,
-            border: Border.all(color: current ? kOrange : (marked ? _kMarked : const Color(0xFFD6D3D1)), width: current || marked ? 2.5 : 1),
+            color: answered ? kBrand : kSurface,
+            border: Border.all(color: current ? kOrange : (marked ? _kMarked : kLine), width: current || marked ? 2.5 : 1),
             borderRadius: BorderRadius.circular(10),
           ),
           child: Text('${i + 1}', style: TextStyle(fontWeight: FontWeight.w700, color: answered ? Colors.white : kInk)),
@@ -305,8 +350,8 @@ class _TakeTestScreenState extends State<TakeTestScreen> {
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
             decoration: BoxDecoration(
-              color: selected ? const Color(0xFFFFEDD9) : Colors.white,
-              border: Border.all(color: selected ? kOrange : const Color(0xFFE7E5E4), width: selected ? 2 : 1),
+              color: selected ? kPeachSoft : kSurface,
+              border: Border.all(color: selected ? kOrange : kLine, width: selected ? 2 : 1),
               borderRadius: BorderRadius.circular(12),
             ),
             child: Row(children: [
@@ -314,7 +359,7 @@ class _TakeTestScreenState extends State<TakeTestScreen> {
                   ? Icon(selected ? Icons.check_box : Icons.check_box_outline_blank, color: selected ? kBrand : kMuted)
                   : CircleAvatar(
                       radius: 14,
-                      backgroundColor: selected ? kBrand : const Color(0xFFF5F5F4),
+                      backgroundColor: selected ? kBrand : kTintSlate,
                       child: Text(letter, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: selected ? Colors.white : kInk)),
                     ),
               const SizedBox(width: 12),
@@ -342,13 +387,13 @@ class _TakeTestScreenState extends State<TakeTestScreen> {
       final rights = (q['rights'] as List).cast<Map<String, dynamic>>();
       final cur = List<int?>.from((_answers[id] as List?) ?? List<int?>.filled(lefts.length, null));
       return [
-        Text(tr('matchHint'), style: const TextStyle(color: kMuted, fontSize: 13)),
+        Text(tr('matchHint'), style: TextStyle(color: kMuted, fontSize: 13)),
         const SizedBox(height: 8),
         for (var i = 0; i < lefts.length; i++)
           Container(
             margin: const EdgeInsets.only(bottom: 10),
             padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(color: Colors.white, border: Border.all(color: const Color(0xFFE7E5E4)), borderRadius: BorderRadius.circular(12)),
+            decoration: BoxDecoration(color: kSurface, border: Border.all(color: kLine), borderRadius: BorderRadius.circular(12)),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text('${i + 1}. ${loc(lefts[i])}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15.5)),
               const SizedBox(height: 6),
@@ -370,7 +415,7 @@ class _TakeTestScreenState extends State<TakeTestScreen> {
     if (type == 'multi') {
       final sel = Set<int>.from(((_answers[id] as List?) ?? const []).cast<int>());
       return [
-        Text(tr('chooseAll'), style: const TextStyle(color: kMuted, fontSize: 13)),
+        Text(tr('chooseAll'), style: TextStyle(color: kMuted, fontSize: 13)),
         const SizedBox(height: 8),
         for (var k = 0; k < options.length; k++)
           _optionTile(
@@ -426,6 +471,8 @@ class _TakeTestScreenState extends State<TakeTestScreen> {
           automaticallyImplyLeading: false,
           title: Text(loc(widget.test['title']), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
           actions: [
+            if (_saveFailed) Tooltip(message: tr('notSavedYet'), child: const Padding(padding: EdgeInsets.only(right: 4), child: Icon(Icons.cloud_off_rounded, size: 20))),
+            if (_calculator) IconButton(tooltip: tr('calculator'), onPressed: () => showTestCalculator(context), icon: const Icon(Icons.calculate_outlined)),
             Container(
               margin: const EdgeInsets.only(right: 12),
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -455,7 +502,7 @@ class _TakeTestScreenState extends State<TakeTestScreen> {
                             visualDensity: VisualDensity.compact,
                             label: Text(loc(_sections[s]['name']).isEmpty ? '${tr('sectionLabel')} ${s + 1}' : loc(_sections[s]['name'])),
                             selected: _sec == s,
-                            selectedColor: const Color(0xFFFFE4D0),
+                            selectedColor: kPeachStrong,
                             onSelected: _timed ? null : (_) => setState(() {
                               _sec = s;
                               _index = _secFirst(s);
@@ -465,13 +512,13 @@ class _TakeTestScreenState extends State<TakeTestScreen> {
                   ],
                 ),
               ),
-            LinearProgressIndicator(value: posInSection / inSection, minHeight: 4, color: kOrange, backgroundColor: const Color(0xFFFFE4D0)),
+            LinearProgressIndicator(value: posInSection / inSection, minHeight: 4, color: kOrange, backgroundColor: kPeachStrong),
             Expanded(
               child: ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
                   Row(children: [
-                    Text(tr('questionOf', {'a': '${_index + 1}', 'b': '${_questions.length}'}), style: const TextStyle(color: kMuted, fontWeight: FontWeight.w600)),
+                    Text(tr('questionOf', {'a': '${_index + 1}', 'b': '${_questions.length}'}), style: TextStyle(color: kMuted, fontWeight: FontWeight.w600)),
                     if (marks != null) Padding(padding: const EdgeInsets.only(left: 10), child: Text(tr('marksInfo', {'m': fmtNum(marks), 'n': fmtNum(neg ?? 0)}), style: const TextStyle(color: kBrand, fontSize: 12, fontWeight: FontWeight.w800))),
                     const Spacer(),
                     TextButton.icon(onPressed: _palette, icon: const Icon(Icons.grid_view, size: 18), label: Text(tr('doneOf', {'a': '$_answeredCount', 'b': '${_questions.length}'}))),
@@ -482,14 +529,14 @@ class _TakeTestScreenState extends State<TakeTestScreen> {
                       width: double.infinity,
                       margin: const EdgeInsets.only(bottom: 12),
                       padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(color: const Color(0xFFFFF7ED), borderRadius: BorderRadius.circular(10)),
+                      decoration: BoxDecoration(color: kPeachSoft, borderRadius: BorderRadius.circular(10)),
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Text(tr('passageLabel'), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: kMuted)),
+                        Text(tr('passageLabel'), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: kMuted)),
                         const SizedBox(height: 4),
                         Text(passage, style: const TextStyle(height: 1.45)),
                       ]),
                     ),
-                  Text(loc(q['question']), style: const TextStyle(fontSize: 17, height: 1.45, fontWeight: FontWeight.w600, color: kInk)),
+                  Text(loc(q['question']), style: TextStyle(fontSize: 17, height: 1.45, fontWeight: FontWeight.w600, color: kInk)),
                   if (image.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.only(top: 12),

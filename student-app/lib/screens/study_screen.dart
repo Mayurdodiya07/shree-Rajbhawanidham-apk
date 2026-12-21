@@ -2,14 +2,20 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/api.dart';
+import '../core/cached_image.dart';
 import '../core/config.dart';
 import '../core/format.dart';
 import '../core/i18n.dart';
 import '../core/session.dart';
-import '../core/subject_images.dart';
+import '../widgets/download_button.dart';
+import '../widgets/subject_badge.dart';
 import '../core/theme.dart';
 import '../widgets/async_view.dart';
 import '../widgets/brand.dart';
+import '../widgets/ui_kit.dart';
+import 'doubts_screen.dart';
+import 'notes_screen.dart';
+import 'syllabus_view.dart';
 import 'video_player_screen.dart';
 
 const _typeIcons = {
@@ -21,28 +27,15 @@ const _typeIcons = {
   'link': Icons.link,
 };
 
-/// Icon + colours per GPSC paper, used for the subject tiles.
-const _paperStyle = <String, (IconData, Color)>{
-  'PRELIMS_GS': (Icons.menu_book, Color(0xFF0284C7)),
-  'CSAT': (Icons.calculate, Color(0xFF7C3AED)),
-  'GS1': (Icons.public, Color(0xFF059669)),
-  'GS2': (Icons.account_balance, Color(0xFFB45309)),
-  'GS3': (Icons.trending_up, Color(0xFFDC2626)),
-  'GS4': (Icons.balance, Color(0xFF0D9488)),
-  'ESSAY': (Icons.edit_note, Color(0xFFDB2777)),
-  'GUJARATI': (Icons.translate, Color(0xFFEA580C)),
-  'ENGLISH': (Icons.abc, Color(0xFF2563EB)),
-  'INTERVIEW': (Icons.record_voice_over, Color(0xFF4F46E5)),
-};
-
 String typeName(String? t) => tr('type_${t ?? 'pdf'}');
 
 class _StudyData {
-  _StudyData(this.subjects, this.materials, this.progress, this.saved);
+  _StudyData(this.subjects, this.materials, this.progress, this.saved, this.overview);
   final List<Map<String, dynamic>> subjects;
   final List<Map<String, dynamic>> materials;
   final Map<String, Map<String, dynamic>> progress; // material id -> progress row
   final Set<String> saved;
+  final Map<String, Map<String, dynamic>> overview; // subject id -> {total, completed, byType}
 }
 
 /// Opens a study item: videos in the in-app player (resuming), files and links outside.
@@ -93,10 +86,12 @@ class _StudyScreenState extends State<StudyScreen> {
       Api.instance.get('/student/materials', query: {'limit': 200}),
       Api.instance.get('/student/progress').catchError((_) => <String, dynamic>{'data': <dynamic>[]}),
       Api.instance.get('/student/bookmarks').catchError((_) => <String, dynamic>{'data': <dynamic>[]}),
+      Api.instance.get('/student/study/overview').catchError((_) => <String, dynamic>{'data': <String, dynamic>{'subjects': <dynamic>[]}}),
     ]);
+    final overview = {for (final o in (((res[4]['data'] as Map)['subjects'] as List?) ?? const []).cast<Map<String, dynamic>>()) '${o['_id']}': o};
     final progress = {for (final p in (res[2]['data'] as List).cast<Map<String, dynamic>>()) '${p['material']}': p};
     final saved = {for (final b in (res[3]['data'] as List).cast<Map<String, dynamic>>()) '${b['_id']}'};
-    return _StudyData((res[0]['data'] as List).cast<Map<String, dynamic>>(), (res[1]['data'] as List).cast<Map<String, dynamic>>(), progress, saved);
+    return _StudyData((res[0]['data'] as List).cast<Map<String, dynamic>>(), (res[1]['data'] as List).cast<Map<String, dynamic>>(), progress, saved, overview);
   }
 
   Future<void> _toggleSave(_StudyData data, Map<String, dynamic> m) async {
@@ -145,6 +140,9 @@ class _StudyScreenState extends State<StudyScreen> {
           items = items.where((m) => rank.containsKey('${m['_id']}')).toList()..sort((a, b) => rank['${a['_id']}']!.compareTo(rank['${b['_id']}']!));
         }
         final activeSubject = data.subjects.where((s) => s['_id'] == _subject).firstOrNull;
+        // the lecture watched most recently and not finished yet
+        final byRecent = data.progress.values.where((p) => p['completed'] != true && ((p['positionSeconds'] as num?) ?? 0) > 0).toList()..sort((a, b) => '${b['lastWatchedAt']}'.compareTo('${a['lastWatchedAt']}'));
+        final resume = byRecent.map((p) => data.materials.where((m) => m['_id'] == p['material']).firstOrNull).whereType<Map<String, dynamic>>().firstOrNull;
 
         return PageList(
           children: [
@@ -153,6 +151,18 @@ class _StudyScreenState extends State<StudyScreen> {
               onChanged: (v) => setState(() => _q = v),
               decoration: InputDecoration(hintText: tr('searchStudy'), prefixIcon: const Icon(Icons.search), contentPadding: const EdgeInsets.symmetric(vertical: 12)),
             ),
+            if (resume != null) ...[
+              const SizedBox(height: 12),
+              _ContinueCard(m: resume, progress: data.progress['${resume['_id']}']!, onTap: () => _open(data, resume)),
+            ],
+            const SizedBox(height: 12),
+            Row(children: [
+              Expanded(child: _Shortcut(icon: Icons.account_tree_rounded, color: kAccentBlue, label: tr('topicWise'), onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => Scaffold(appBar: BrandAppBar(title: tr('topicWise')), body: const SyllabusView()))))),
+              const SizedBox(width: 8),
+              Expanded(child: _Shortcut(icon: Icons.sticky_note_2_rounded, color: kAccentTeal, label: tr('myNotes'), onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const NotesScreen())))),
+              const SizedBox(width: 8),
+              Expanded(child: _Shortcut(icon: Icons.forum_rounded, color: kAccentPurple, label: tr('askDoubt'), onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const DoubtsScreen())))),
+            ]),
             const SizedBox(height: 12),
             ListenableBuilder(
               listenable: session,
@@ -209,7 +219,7 @@ class _StudyScreenState extends State<StudyScreen> {
                           showCheckmark: false,
                           label: Text(t == null ? tr('all') : typeName(t)),
                           selected: _type == t,
-                          selectedColor: const Color(0xFFFFE4D0),
+                          selectedColor: kPeachStrong,
                           onSelected: (_) => setState(() => _type = t),
                         ),
                       ),
@@ -223,20 +233,23 @@ class _StudyScreenState extends State<StudyScreen> {
               physics: const NeverScrollableScrollPhysics(),
               mainAxisSpacing: 10,
               crossAxisSpacing: 10,
-              childAspectRatio: 2.1,
+              childAspectRatio: 1.85,
               children: [
                 for (final s in data.subjects)
                   _SubjectTile(
                     subject: s,
                     count: data.materials.where((m) => (m['subject'] as Map?)?['_id'] == s['_id']).length,
+                    completed: (data.overview['${s['_id']}']?['completed'] as num?)?.toInt() ?? 0,
+                    videos: (((data.overview['${s['_id']}']?['byType'] as Map?) ?? const {})['video'] as num?)?.toInt() ?? 0,
                     selected: _subject == s['_id'],
                     onTap: () => setState(() => _subject = _subject == s['_id'] ? null : s['_id'] as String),
                   ),
               ],
             ),
-            if (activeSubject != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text('${tr('showing')}: ${loc(activeSubject['name'])}', style: const TextStyle(color: kMuted, fontWeight: FontWeight.w600))),
+            if (activeSubject != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text('${tr('showing')}: ${loc(activeSubject['name'])}', style: TextStyle(color: kMuted, fontWeight: FontWeight.w600))),
             SectionTitle(tr('tab_$_tab')),
-            if (items.isEmpty) Card(child: EmptyNote(_tab == 'saved' ? tr('nothingSaved') : (_tab == 'recent' ? tr('nothingRecent') : tr('nothingFound')))),
+            if (data.subjects.isEmpty && data.materials.isEmpty) EmptyState(icon: Icons.auto_stories_outlined, title: tr('noStudyYet'), message: tr('noStudyYetHint')),
+            if (items.isEmpty && data.materials.isNotEmpty) EmptyState(icon: _tab == 'saved' ? Icons.bookmark_border_rounded : (_tab == 'recent' ? Icons.history_rounded : Icons.search_off_rounded), title: _tab == 'saved' ? tr('nothingSaved') : (_tab == 'recent' ? tr('nothingRecent') : tr('nothingFound'))),
             for (final m in items) ...[
               _MaterialCard(
                 m,
@@ -255,23 +268,21 @@ class _StudyScreenState extends State<StudyScreen> {
 }
 
 class _SubjectTile extends StatelessWidget {
-  const _SubjectTile({required this.subject, required this.count, required this.selected, required this.onTap});
+  const _SubjectTile({required this.subject, required this.count, required this.selected, required this.onTap, this.completed = 0, this.videos = 0});
   final Map<String, dynamic> subject;
   final int count;
+  final int completed; // lectures watched to the end
+  final int videos;
   final bool selected;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final style = _paperStyle[subject['paper']] ?? (Icons.book, kOrange);
     final image = resolveUrl(subject['image'] as String?);
-    final fallbackAsset = defaultSubjectImage(paper: subject['paper'] as String?, text: loc(subject['name'], lang: 'en'));
-    final fallback = fallbackAsset != null
-        ? Image.asset(fallbackAsset, fit: BoxFit.cover)
-        : Container(color: style.$2.withValues(alpha: 0.14), child: Icon(style.$1, color: style.$2));
+    final fallback = SubjectBadge(size: 48, paper: subject['paper'] as String?, text: loc(subject['name'], lang: 'en'));
     return Material(
-      color: Colors.white,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: selected ? kOrange : const Color(0xFFFDE6D3), width: selected ? 2 : 1)),
+      color: kSurface,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: selected ? kOrange : kPeachSoft, width: selected ? 2 : 1)),
       child: InkWell(
         borderRadius: BorderRadius.circular(14),
         onTap: onTap,
@@ -283,7 +294,7 @@ class _SubjectTile extends StatelessWidget {
               child: SizedBox(
                 width: 48,
                 height: 48,
-                child: image.isEmpty ? fallback : Image.network(image, fit: BoxFit.cover, errorBuilder: (_, _, _) => fallback),
+                child: image.isEmpty ? fallback : AppImage(image, fit: BoxFit.cover, error: fallback),
               ),
             ),
             const SizedBox(width: 10),
@@ -293,7 +304,13 @@ class _SubjectTile extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(loc(subject['name']), maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, height: 1.2)),
-                  Text(tr('items', {'n': '$count'}), style: const TextStyle(fontSize: 11, color: kMuted)),
+                  Text(tr('items', {'n': '$count'}), style: TextStyle(fontSize: 11, color: kMuted)),
+                  if (videos > 0) ...[
+                    const SizedBox(height: 4),
+                    ClipRRect(borderRadius: BorderRadius.circular(3), child: LinearProgressIndicator(value: (completed / videos).clamp(0.0, 1.0), minHeight: 4, color: kSuccess, backgroundColor: kPeachSoft)),
+                    const SizedBox(height: 2),
+                    Text(tr('lecturesDone', {'a': '$completed', 'b': '$videos'}), style: TextStyle(fontSize: 10, color: kMuted)),
+                  ],
                 ],
               ),
             ),
@@ -341,7 +358,7 @@ class _MaterialCard extends StatelessWidget {
                 width: isVideo ? 92 : 48,
                 height: isVideo ? 60 : 48,
                 child: thumb.isNotEmpty
-                    ? Image.network(thumb, fit: BoxFit.cover, errorBuilder: (_, _, _) => _iconBox(isVideo))
+                    ? AppImage(thumb, fit: BoxFit.cover, error: _iconBox(isVideo))
                     : _iconBox(isVideo),
               ),
             ),
@@ -350,19 +367,20 @@ class _MaterialCard extends StatelessWidget {
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(loc(m['title']), maxLines: 3, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5, height: 1.25)),
                 const SizedBox(height: 3),
-                Text(meta, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: kMuted, fontSize: 12)),
+                Text(meta, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: kMuted, fontSize: 12)),
                 const SizedBox(height: 6),
                 Wrap(spacing: 6, runSpacing: 4, children: [
-                  if (lang.isNotEmpty) _Chip(lang == 'all' ? tr('allLanguages') : lang.toUpperCase(), const Color(0xFF475569)),
+                  if (lang.isNotEmpty) _Chip(lang == 'all' ? tr('allLanguages') : lang.toUpperCase(), kMuted),
                   if (done) _Chip(tr('watched'), const Color(0xFF059669)),
                   if (!done && isVideo && pos > 0) _Chip(tr('inProgress'), kOrange),
                 ]),
                 if (!done && isVideo && pos > 0 && dur > 0) ...[
                   const SizedBox(height: 6),
-                  ClipRRect(borderRadius: BorderRadius.circular(4), child: LinearProgressIndicator(value: (pos / dur).clamp(0.0, 1.0), minHeight: 4, color: kOrange, backgroundColor: const Color(0xFFFFE4D0))),
+                  ClipRRect(borderRadius: BorderRadius.circular(4), child: LinearProgressIndicator(value: (pos / dur).clamp(0.0, 1.0), minHeight: 4, color: kOrange, backgroundColor: kPeachStrong)),
                 ],
               ]),
             ),
+            if (canDownload(m)) DownloadButton(item: m),
             IconButton(
               tooltip: saved ? tr('removeSaved') : tr('save'),
               onPressed: onSave,
@@ -375,8 +393,74 @@ class _MaterialCard extends StatelessWidget {
   }
 
   Widget _iconBox(bool isVideo) => Container(
-        color: isVideo ? kBrand : const Color(0xFFFFE4D0),
+        color: isVideo ? kBrand : kPeachStrong,
         child: Icon(_typeIcons[m['type']] ?? Icons.description, color: isVideo ? Colors.white : kBrand),
+      );
+}
+
+class _ContinueCard extends StatelessWidget {
+  const _ContinueCard({required this.m, required this.progress, required this.onTap});
+  final Map<String, dynamic> m;
+  final Map<String, dynamic> progress;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final pos = (progress['positionSeconds'] as num?)?.toInt() ?? 0;
+    final dur = (progress['durationSeconds'] as num?)?.toInt() ?? 0;
+    return Material(
+      color: kPeachSoft,
+      borderRadius: BorderRadius.circular(kRadius),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(kRadius),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Row(children: [
+            Container(width: 46, height: 46, decoration: const BoxDecoration(color: kBrand, shape: BoxShape.circle), child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 30)),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(tr('continueLearning'), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: kBrandText)),
+                const SizedBox(height: 2),
+                Text(loc(m['title']), maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w800, color: kInk)),
+                if (dur > 0) ...[
+                  const SizedBox(height: 6),
+                  ClipRRect(borderRadius: BorderRadius.circular(3), child: LinearProgressIndicator(value: (pos / dur).clamp(0.0, 1.0), minHeight: 5, color: kOrange, backgroundColor: kSurface)),
+                ],
+              ]),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+class _Shortcut extends StatelessWidget {
+  const _Shortcut({required this.icon, required this.color, required this.label, required this.onTap});
+  final IconData icon;
+  final Color color;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Material(
+        color: kSurface,
+        borderRadius: BorderRadius.circular(kRadiusSmall),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(kRadiusSmall),
+          onTap: onTap,
+          child: Container(
+            padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
+            decoration: BoxDecoration(borderRadius: BorderRadius.circular(kRadiusSmall), border: Border.all(color: kBorder)),
+            child: Column(children: [
+              Icon(icon, color: color),
+              const SizedBox(height: 4),
+              Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: kInk)),
+            ]),
+          ),
+        ),
       );
 }
 
@@ -403,7 +487,7 @@ class _MaterialDetail extends StatelessWidget {
         body: ListView(
           padding: const EdgeInsets.all(18),
           children: [
-            Text(loc(item['title']), style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: kInk, height: 1.3)),
+            Text(loc(item['title']), style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: kInk, height: 1.3)),
             const SizedBox(height: 14),
             SelectableText('${item['description']}', style: const TextStyle(fontSize: 15, height: 1.55)),
           ],

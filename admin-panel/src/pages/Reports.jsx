@@ -5,6 +5,7 @@ import api, { errMsg } from '../api/client';
 import { Badge, Card, EmptyState, PageHeader, PageLoader, StatCard } from '../components/ui';
 import { cx, fmtDate, loc } from '../utils/format';
 import { BarChart3, Target, Users } from 'lucide-react';
+import ExportMenu from '../components/ui/ExportMenu';
 
 const Bar = ({ value }) => (
   <div className="flex items-center gap-2">
@@ -19,7 +20,7 @@ function PerfTable({ title, rows, lang, empty }) {
     <Card title={title} bodyClass="p-0">
       {rows.length === 0 ? <p className="p-4 text-sm text-slate-500">{empty}</p> : (
         <div className="overflow-x-auto">
-          <table className="w-full text-sm">
+          <table className="w-full min-w-[520px] text-sm">
             <thead className="bg-slate-50 text-left text-xs uppercase text-slate-500"><tr><th className="px-4 py-2">{t('syl.name')}</th><th className="px-2">✓</th><th className="px-2">✗</th><th className="px-2">–</th><th className="px-2">{t('syl.marks')}</th><th className="px-4">{t('syl.accuracy')}</th></tr></thead>
             <tbody className="divide-y divide-slate-100">
               {[...rows].sort((a, b) => a.accuracy - b.accuracy).map((r, i) => (
@@ -71,10 +72,23 @@ export default function Reports() {
     } catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
   };
 
+  // print / Excel of the table the open tab is about: student-wise (batch), attempts (student), topic-wise (test)
+  const perf = (rows) => ({
+    headers: [t('syl.name'), '✓', '✗', '–', t('syl.marks'), `${t('syl.accuracy')} %`],
+    rows: [...rows].sort((a, b) => a.accuracy - b.accuracy).map((r) => [r.name ? loc(r.name, lang) : t('syl.unlinked'), r.correct, r.wrong, r.skipped, `${r.marks}/${r.maxMarks}`, r.accuracy]),
+  });
+  const getExport = async () => {
+    if (tab === 'student' && student) {
+      return { headers: [t('f.title'), '#', t('syl.marks'), '%', t('syl.lastAttempt')], rows: student.attempts.map((a) => [a.test ? loc(a.test.title, lang) : '', a.attemptNo || 1, `${a.score}/${a.maxMarks}`, a.percent, fmtDate(a.submittedAt)]), note: student.student.name };
+    }
+    if (tab === 'test' && testRep) return { ...perf(testRep.byTopic), note: loc(testRep.title, lang) };
+    const batchName = batches.find((b) => b._id === batch)?.name;
+    return { headers: [t('syl.name'), 'Roll No', t('syl.tests'), `${t('syl.avgScore')} %`, t('syl.topicsDone'), t('syl.lastAttempt')], rows: (data?.students || []).map((s) => [s.name, s.rollNo, s.attempts, s.avgPercent, `${s.topicsDone}/${s.topicsTotal}`, s.lastAttemptAt ? fmtDate(s.lastAttemptAt) : '']), note: batchName };
+  };
   const tabs = [['batch', t('syl.batchReport')], ['student', t('syl.studentReport')], ['test', t('syl.testAnalysis')]];
   return (
     <div className="fade-in">
-      <PageHeader title={t('nav.reports')} subtitle={t('syl.reportsSub')} />
+      <PageHeader title={t('nav.reports')} subtitle={t('syl.reportsSub')} actions={<ExportMenu title={`${t('nav.reports')} · ${tabs.find((x) => x[0] === tab)[1]}`} filename={`report-${tab}`} getData={getExport} disabled={busy || (tab === 'batch' ? !data : tab === 'student' ? !student : !testRep)} />} />
       <div className="mb-4 flex flex-wrap items-center gap-2">
         {tabs.map(([k, label]) => <button key={k} type="button" onClick={() => setTab(k)} className={cx('rounded-lg px-3 py-1.5 text-sm font-medium', tab === k ? 'bg-brand-700 text-white' : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50')}>{label}</button>)}
         {tab === 'batch' && (
@@ -88,14 +102,14 @@ export default function Reports() {
 
       {tab === 'batch' && !busy && (!data ? <PageLoader /> : (
         <div className="space-y-4">
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid grid-cols-3 gap-2 sm:gap-3">
             <StatCard icon={Users} label={t('syl.students')} value={data.summary.students} />
             <StatCard icon={Target} label={t('syl.attemptedAny')} value={data.summary.active} />
             <StatCard icon={BarChart3} label={t('syl.avgScore')} value={`${data.summary.avgPercent}%`} />
           </div>
           <Card title={t('syl.studentWise')} bodyClass="p-0">
             {data.students.length === 0 ? <EmptyState title={t('common.noData')} description=" " /> : (
-              <div className="overflow-x-auto"><table className="w-full text-sm">
+              <div className="overflow-x-auto"><table className="w-full min-w-[520px] text-sm [&_td]:py-2 [&_td]:pr-4 [&_th]:whitespace-nowrap [&_th]:pr-4">
                 <thead className="bg-slate-50 text-left text-xs uppercase text-slate-500"><tr><th className="px-4 py-2">{t('syl.name')}</th><th>{t('syl.tests')}</th><th>{t('syl.avgScore')}</th><th>{t('syl.topicsDone')}</th><th>{t('syl.lastAttempt')}</th></tr></thead>
                 <tbody className="divide-y divide-slate-100">
                   {data.students.map((s) => (
@@ -109,7 +123,7 @@ export default function Reports() {
           </Card>
           <Card title={t('syl.testWise')} bodyClass="p-0">
             {data.tests.length === 0 ? <p className="p-4 text-sm text-slate-500">{t('syl.noAttemptsYet')}</p> : (
-              <div className="overflow-x-auto"><table className="w-full text-sm">
+              <div className="overflow-x-auto"><table className="w-full min-w-[520px] text-sm [&_td]:py-2 [&_td]:pr-4 [&_th]:whitespace-nowrap [&_th]:pr-4">
                 <thead className="bg-slate-50 text-left text-xs uppercase text-slate-500"><tr><th className="px-4 py-2">{t('f.title')}</th><th>{t('syl.attempts')}</th><th>{t('syl.avgScore')}</th><th>{t('syl.best')}</th></tr></thead>
                 <tbody className="divide-y divide-slate-100">
                   {data.tests.map((x) => <tr key={x._id} className="cursor-pointer hover:bg-slate-50" onClick={() => openTest(x)}><td className="px-4 py-2 font-medium text-slate-900">{loc(x.title, lang)}</td><td>{x.attempts}</td><td><Bar value={x.avgPercent} /></td><td>{x.best}%</td></tr>)}
@@ -128,7 +142,7 @@ export default function Reports() {
           <PerfTable title={t('syl.subjectWise')} rows={student.bySubject} lang={lang} empty={t('syl.noAttemptsYet')} />
           <PerfTable title={t('syl.chapterWise')} rows={student.byChapter} lang={lang} empty={t('syl.noAttemptsYet')} />
           <PerfTable title={t('syl.topicWise')} rows={student.byTopic} lang={lang} empty={t('syl.noAttemptsYet')} />
-          <Card title={t('syl.attempts')} bodyClass="p-0"><div className="overflow-x-auto"><table className="w-full text-sm"><tbody className="divide-y divide-slate-100">
+          <Card title={t('syl.attempts')} bodyClass="p-0"><div className="overflow-x-auto"><table className="w-full min-w-[520px] text-sm [&_td]:py-2 [&_td]:pr-4 [&_th]:whitespace-nowrap [&_th]:pr-4"><tbody className="divide-y divide-slate-100">
             {student.attempts.map((a) => <tr key={a._id}><td className="px-4 py-2 font-medium">{a.test ? loc(a.test.title, lang) : '—'}</td><td>#{a.attemptNo || 1}</td><td>{a.score}/{a.maxMarks}</td><td><Bar value={a.percent} /></td><td className="text-xs text-slate-500">{fmtDate(a.submittedAt)}</td></tr>)}
           </tbody></table></div></Card>
         </div>

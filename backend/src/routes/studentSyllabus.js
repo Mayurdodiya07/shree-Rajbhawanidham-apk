@@ -10,8 +10,15 @@ const { usableFilter } = require('../utils/testEngine');
 module.exports = ({ forBatch }) => {
   const router = express.Router();
 
-  const visibleTopics = async () => {
-    const [syllabi, subjects] = await Promise.all([M.Syllabus.find({ status: 'published', isActive: { $ne: false } }).select('_id'), M.Subject.find({ isActive: { $ne: false }, status: { $ne: 'draft' } })]);
+  /** a syllabus limited to some batches is only for students of those batches; one with no batches is for everyone */
+  const sylFilter = (u) => ({
+    status: 'published',
+    isActive: { $ne: false },
+    $or: [{ batches: { $exists: false } }, { batches: { $size: 0 } }, ...(u && u.batch ? [{ batches: u.batch }] : [])],
+  });
+
+  const visibleTopics = async (u) => {
+    const [syllabi, subjects] = await Promise.all([M.Syllabus.find(sylFilter(u)).select('_id'), M.Subject.find({ isActive: { $ne: false }, status: { $ne: 'draft' } })]);
     const okSyl = new Set(syllabi.map((s) => String(s._id)));
     const subs = subjects.filter((s) => !s.syllabus || okSyl.has(String(s.syllabus))).sort((a, b) => a.order - b.order);
     const subIds = subs.map((s) => s._id);
@@ -50,7 +57,7 @@ module.exports = ({ forBatch }) => {
     '/syllabus',
     asyncHandler(async (req, res) => {
       const u = req.user;
-      const { subjects, chapters, topics } = await visibleTopics();
+      const { subjects, chapters, topics } = await visibleTopics(req.user);
       const topicIds = topics.map((t) => t._id);
       const [done, materials, counts, acc, syllabi] = await Promise.all([
         M.SyllabusProgress.find({ student: u._id, done: true, topic: { $in: topicIds } }).select('topic'),
@@ -110,7 +117,7 @@ module.exports = ({ forBatch }) => {
   router.put(
     '/syllabus/topics/:id',
     asyncHandler(async (req, res) => {
-      const { topics } = await visibleTopics();
+      const { topics } = await visibleTopics(req.user);
       if (!topics.some((t) => String(t._id) === req.params.id)) throw new ApiError(404, 'Topic not found');
       const done = !!req.body.done;
       await M.SyllabusProgress.findOneAndUpdate({ student: req.user._id, topic: req.params.id }, { $set: { done, doneAt: done ? new Date() : null } }, { upsert: true, setDefaultsOnInsert: true });
@@ -123,7 +130,7 @@ module.exports = ({ forBatch }) => {
     '/roadmap/plan',
     asyncHandler(async (req, res) => {
       const u = req.user;
-      const [quarters, vis] = await Promise.all([M.Quarter.find(forBatch(u, { isPublished: true })).sort('quarterNo'), visibleTopics()]);
+      const [quarters, vis] = await Promise.all([M.Quarter.find(forBatch(u, { isPublished: true })).sort('quarterNo'), visibleTopics(u)]);
       const topicBy = new Map(vis.topics.map((t) => [String(t._id), t]));
       const chapBy = new Map(vis.chapters.map((c) => [String(c._id), c]));
       const subBy = new Map(vis.subjects.map((s) => [String(s._id), s]));

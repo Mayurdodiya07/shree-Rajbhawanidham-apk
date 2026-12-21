@@ -7,17 +7,34 @@ import { Spinner } from './index';
 
 const SIZES = { sm: 'max-w-md', md: 'max-w-2xl', lg: 'max-w-4xl', xl: 'max-w-6xl' };
 
+/**
+ * Page scroll lock shared by every open modal. A counter (not "remember the previous value") so overlapping modals
+ * - a form with a confirm dialog on top, or one closing while another opens - can never leave the page stuck without
+ * a scrollbar after they are all closed.
+ */
+let openModals = 0;
+const lockScroll = () => {
+  openModals += 1;
+  document.body.style.overflow = 'hidden';
+};
+const unlockScroll = () => {
+  openModals = Math.max(0, openModals - 1);
+  if (openModals === 0) document.body.style.overflow = '';
+};
+
 export default function Modal({ open, onClose, title, subtitle, size = 'md', footer, children, closeOnBackdrop = false }) {
+  // scroll lock depends only on `open`, so a new onClose function on re-render does not unlock / relock the page
+  useEffect(() => {
+    if (!open) return undefined;
+    lockScroll();
+    return unlockScroll;
+  }, [open]);
+
   useEffect(() => {
     if (!open) return undefined;
     const onKey = (e) => e.key === 'Escape' && onClose?.();
     document.addEventListener('keydown', onKey);
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.removeEventListener('keydown', onKey);
-      document.body.style.overflow = prev;
-    };
+    return () => document.removeEventListener('keydown', onKey);
   }, [open, onClose]);
 
   if (!open) return null;

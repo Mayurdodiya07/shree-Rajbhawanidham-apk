@@ -1,6 +1,10 @@
 import { useNavigate } from 'react-router-dom';
-import { ChartColumn, ExternalLink, Eye } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { useAuth } from '../context/AuthContext';
+import { useRelationOptions } from '../components/form/FormFields';
+import { ChartColumn, ExternalLink, Eye, Plus, Settings2, Trash2 } from 'lucide-react';
 import ResourcePage from '../components/ResourcePage';
+import PopupDisplayEditor, { POPUP_DISPLAY_DEFAULTS } from '../components/PopupDisplayEditor';
 import QuestionPicker from '../components/form/QuestionPicker';
 import { Avatar, Badge, EnumBadge } from '../components/ui';
 import { fileUrl } from '../api/client';
@@ -110,6 +114,7 @@ const staffFields = [
   f('password', 'password', 'password', { requiredCreate: true, hintKey: 'f.passwordHint' }),
   sel('role', 'role', ['teacher', 'admin'], { default: 'teacher', required: true }),
   sel('status', 'status', ACTIVE, { default: 'active', required: true }),
+  { name: 'canManageBooks', labelKey: 'books.staffAccess', hintKey: 'books.staffAccessHint', type: 'checkbox', default: false, span: 2 },
 ];
 
 export function StaffPage() {
@@ -139,17 +144,121 @@ const batchFields = [
   f('startDate', 'startDate', 'date'),
   f('endDate', 'endDate', 'date'),
   f('capacity', 'capacity', 'number', { default: 100, min: 1 }),
-  f('totalFee', 'totalFee', 'number', { default: 0, min: 0 }),
+  {
+    name: 'totalFee', labelKey: 'f.totalFee', type: 'custom', default: 0,
+    render: ({ values, value, set }) => <CourseFeeInput heads={values.feeHeads} value={value} onChange={set} />,
+  },
   f('description', 'description', 'textarea'),
+  { name: 'feeHeads', labelKey: 'bat.feeHeads', type: 'custom', span: 2, default: [], render: ({ value, set }) => <FeeHeadsEditor value={value} onChange={set} /> },
+  { name: 'examName', labelKey: 'bat.examName', type: 'text', span: 2 },
+  { name: 'banner', labelKey: 'bat.banner', type: 'file', image: true, accept: 'image/*', span: 2, crop: ['banner', 'wide', 'square'] },
+  { name: 'courseDetails', labelKey: 'bat.courseDetails', type: 'textarea', rows: 5, span: 2 },
+  { name: 'teachers', labelKey: 'mod.teachers', type: 'custom', span: 2, default: [], render: ({ value, set }) => <TeacherPicker value={value} onChange={set} /> },
 ];
 
+/* ---------- course fee + fee breakdown (heads) ---------- */
+const GST_RATES = [0, 5, 12, 18, 28];
+const headTotal = (h) => Math.round((Number(h.amount) || 0) * (1 + (Number(h.gstRate) || 0) / 100));
+const headsTotal = (heads) => (heads || []).reduce((sum, h) => sum + headTotal(h), 0);
+
+/** One course fee typed by hand, or (when a breakdown exists) the breakdown's total, read-only. The server works it out the same way. */
+function CourseFeeInput({ heads, value, onChange }) {
+  const { t } = useTranslation();
+  if (heads?.length) {
+    return (
+      <div>
+        <div className="input bg-slate-50 font-semibold text-slate-900">{fmtMoney(headsTotal(heads))}</div>
+        <p className="mt-1 text-xs text-slate-500">{t('bat.feeFromHeads')}</p>
+      </div>
+    );
+  }
+  return <input className="input" type="number" min={0} value={value ?? ''} onChange={(e) => onChange(e.target.value === '' ? '' : Number(e.target.value))} />;
+}
+
+function FeeHeadsEditor({ value, onChange }) {
+  const { t } = useTranslation();
+  const heads = Array.isArray(value) ? value : [];
+  const update = (i, patch) => onChange(heads.map((h, j) => (j === i ? { ...h, ...patch } : h)));
+  return (
+    <div className="rounded-xl border border-slate-200 p-3">
+      <p className="mb-3 text-xs text-slate-500">{t('bat.feeHeadsHint')}</p>
+      {heads.length > 0 && (
+        <div className="mb-1 hidden grid-cols-[1fr_8rem_7rem_7rem_2rem] gap-2 px-1 text-xs font-medium text-slate-500 sm:grid">
+          <span>{t('bat.headName')}</span><span>{t('bat.headAmount')}</span><span>{t('bat.gst')}</span><span className="text-right">Total</span><span />
+        </div>
+      )}
+      <div className="space-y-2">
+        {heads.map((h, i) => (
+          <div key={i} className="grid grid-cols-2 items-center gap-2 sm:grid-cols-[1fr_8rem_7rem_7rem_2rem]">
+            <input className="input col-span-2 sm:col-span-1" value={h.name || ''} placeholder="Academic fee" onChange={(e) => update(i, { name: e.target.value })} />
+            <input className="input" type="number" min={0} value={h.amount ?? ''} placeholder="3000" onChange={(e) => update(i, { amount: e.target.value === '' ? '' : Number(e.target.value) })} />
+            <select className="input" value={h.gstRate || 0} onChange={(e) => update(i, { gstRate: Number(e.target.value) })}>
+              {GST_RATES.map((r) => <option key={r} value={r}>{r ? `${r}% GST` : t('bat.noGst')}</option>)}
+            </select>
+            <span className="text-right text-sm font-semibold text-slate-800">{fmtMoney(headTotal(h))}</span>
+            <button type="button" className="icon-btn hover:text-red-600" aria-label={t('common.delete')} onClick={() => onChange(heads.filter((_, j) => j !== i))}>
+              <Trash2 className="h-4 w-4" />
+            </button>
+          </div>
+        ))}
+      </div>
+      <div className="mt-3 flex items-center justify-between gap-3">
+        <button type="button" className="btn btn-outline btn-sm" onClick={() => onChange([...heads, { name: '', amount: '', gstRate: 0 }])}>
+          <Plus className="h-4 w-4" /> {t('bat.addHead')}
+        </button>
+        {heads.length > 0 && (
+          <span className="text-sm text-slate-600">{t('bat.headsTotal')}: <b className="text-slate-900">{fmtMoney(headsTotal(heads))}</b></span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Teachers in charge of a batch: admins choose, everyone else sees the names (the API ignores changes from teachers) */
+function TeacherPicker({ value, onChange }) {
+  const { t } = useTranslation();
+  const { isAdmin } = useAuth();
+  const staff = useRelationOptions('/staff', { role: 'teacher', limit: 100 });
+  const ids = (value || []).map((x) => (x && x._id) || x);
+  const names = (value || []).map((x) => x?.name).filter(Boolean);
+  if (!isAdmin) return <p className="text-sm text-slate-700">{names.join(', ') || '—'}</p>;
+  const teachers = staff.rows.filter((s) => s.role === 'teacher');
+  return (
+    <div>
+      <div className="flex flex-wrap gap-2">
+        {teachers.map((s) => (
+          <label key={s._id} className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm hover:bg-orange-50">
+            <input type="checkbox" checked={ids.includes(s._id)} onChange={(e) => onChange(e.target.checked ? [...ids, s._id] : ids.filter((x) => x !== s._id))} />
+            {s.name}
+          </label>
+        ))}
+        {!teachers.length && <span className="text-sm text-slate-500">—</span>}
+      </div>
+      <p className="mt-1 text-xs text-slate-500">{t('mod.teachersHint')}</p>
+    </div>
+  );
+}
+
 export function BatchesPage() {
+  const navigate = useNavigate();
   return (
     <ResourcePage
       titleKey="nav.batches" subKey="sub.batches" endpoint="/batches" fields={batchFields}
       filters={[{ name: 'status', labelKey: 'f.status', optionsGroup: 'status', options: ['upcoming', 'active', 'completed'] }]}
       columns={() => [
-        { key: 'name', headerKey: 'f.name', render: (r) => <span className="font-medium text-slate-900">{r.name}</span> },
+        {
+          key: 'name',
+          headerKey: 'f.name',
+          render: (r) => (
+            <button type="button" className="flex items-center gap-3 text-left" onClick={() => navigate(`/batches/${r._id}/setup`)}>
+              {r.banner ? <img src={fileUrl(r.banner)} alt="" className="h-9 w-14 shrink-0 rounded-md object-cover ring-1 ring-slate-200" /> : <span className="h-9 w-14 shrink-0 rounded-md bg-slate-100" />}
+              <span className="min-w-0">
+                <span className="block font-medium text-slate-900 hover:text-brand-700">{r.name}</span>
+                {r.examName && <span className="block truncate text-xs text-slate-500">{r.examName}</span>}
+              </span>
+            </button>
+          ),
+        },
         { key: 'code', headerKey: 'f.code', render: (r) => r.code || '—' },
         { key: 'start', headerKey: 'f.startDate', render: (r) => fmtDate(r.startDate) },
         { key: 'end', headerKey: 'f.endDate', render: (r) => fmtDate(r.endDate) },
@@ -157,6 +266,11 @@ export function BatchesPage() {
         { key: 'totalFee', headerKey: 'f.totalFee', render: (r) => (r.totalFee ? fmtMoney(r.totalFee) : '—') },
         { key: 'status', headerKey: 'f.status', render: (r) => <EnumBadge value={r.status} /> },
       ]}
+      rowActions={(r) => (
+        <button type="button" className="icon-btn hover:text-brand-700" onClick={() => navigate(`/batches/${r._id}/setup`)} title="Batch setup" aria-label="Batch setup">
+          <Settings2 className="h-4 w-4" />
+        </button>
+      )}
     />
   );
 }
@@ -332,6 +446,7 @@ const materialFields = [
   sel('language', 'lectureLang', ['en', 'gu', 'hi', 'all'], { label: 'lectureLanguage', optionsGroup: 'lectureLang' }),
   f('publishedOn', 'publishedOn', 'date'),
   f('description', 'description', 'textarea', { rows: 2 }),
+  f('allowDownload', 'allowDownload', 'checkbox', { default: false, hintKey: 'f.allowDownloadHint' }),
   f('isPublished', 'published', 'checkbox', { default: true }),
 ];
 
@@ -428,6 +543,7 @@ export function MentorNotesPage() {
 }
 
 /* ---------- Notices ---------- */
+const NOTICE_TARGETS = ['none', 'fees', 'tests', 'study', 'roadmap', 'current_affairs', 'events', 'ai_tutor'];
 const noticeFields = [
   f('title', 'title', 'l10n', { required: true }),
   f('body', 'body', 'l10n', { multiline: true, rows: 3 }),
@@ -436,6 +552,7 @@ const noticeFields = [
   rel('batch', batchRel, { visible: (v) => v.audience === 'batch', required: true }),
   f('publishAt', 'publishAt', 'datetime-local'),
   f('attachmentUrl', 'attachment', 'url', { placeholder: 'https://…' }),
+  sel('target', 'noticeTarget', NOTICE_TARGETS, { default: 'none', label: 'openPage', hintKey: 'f.openPageHint' }),
   f('isPublished', 'published', 'checkbox', { default: true }),
 ];
 
@@ -452,6 +569,7 @@ export function NoticesPage() {
         { key: 'title', headerKey: 'f.title', render: (r) => <LText value={r.title} lang={lang} /> },
         { key: 'priority', headerKey: 'f.priority', render: (r) => <EnumBadge group="priority" value={r.priority} /> },
         { key: 'audience', headerKey: 'f.audience', render: (r) => (r.audience === 'batch' ? r.batch?.name || '—' : t('enums.audience.all')) },
+        { key: 'target', headerKey: 'f.openPage', render: (r) => t(`enums.noticeTarget.${r.target || 'none'}`) },
         { key: 'date', headerKey: 'f.publishAt', render: (r) => fmtDateTime(r.publishAt) },
         { key: 'status', headerKey: 'f.status', render: (r) => <EnumBadge value={r.isPublished ? 'published' : 'draft'} /> },
       ]}
@@ -460,15 +578,19 @@ export function NoticesPage() {
 }
 
 /* ---------- Events ---------- */
-const EVENT_TYPES = ['guest_lecture', 'mock_interview', 'daf_session', 'workshop', 'mentorship', 'test', 'other'];
+const EVENT_TYPES = ['lecture', 'exam', 'holiday', 'important', 'guest_lecture', 'mock_interview', 'daf_session', 'workshop', 'mentorship', 'test', 'other'];
 const eventFields = [
   f('title', 'title', 'l10n', { required: true }),
   sel('type', 'eventType', EVENT_TYPES, { optionsGroup: 'eventType', default: 'guest_lecture', required: true, label: 'type' }),
   f('speaker', 'speaker'),
   f('startAt', 'startAt', 'datetime-local', { required: true }),
   f('endAt', 'endAt', 'datetime-local'),
+  f('allDay', 'allDay', 'checkbox'),
+  sel('remindMinutes', 'remind', ['none', '15', '30', '60', '180', '1440'], { optionsGroup: 'remind', default: 'none', label: 'remind' }),
   f('venue', 'venue'),
   f('link', 'link', 'url', { placeholder: 'https://…' }),
+  rel('material', { endpoint: '/materials', label: (r, l) => loc(r.title, l) }, { label: 'eventMaterial', hintKey: 'f.eventMaterialHint' }),
+  rel('liveClass', { endpoint: '/live-classes', label: (r, l) => `${loc(r.title, l)} · ${fmtDateTime(r.scheduledAt)}` }, { label: 'eventLiveClass', hintKey: 'f.eventLiveClassHint' }),
   rel('batch', batchRel),
   f('description', 'description', 'textarea', { rows: 3 }),
 ];
@@ -495,11 +617,91 @@ export function EventsPage() {
 }
 
 
+/* ---------- Launch pop-ups (shown when the student app opens) ---------- */
+const POPUP_TARGETS = ['none', 'fees', 'tests', 'study', 'roadmap', 'current_affairs', 'events', 'ai_tutor', 'live', 'downloads'];
+const popupFields = [
+  f('title', 'title', 'l10n', { required: true }),
+  f('image', 'popupImage', 'file', { image: true, accept: '.jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp', hintKey: 'f.popupImageHint' }),
+  f('link', 'bannerLink', 'text', { placeholder: 'https://…' }),
+  sel('target', 'noticeTarget', POPUP_TARGETS, { default: 'none', label: 'openPage', hintKey: 'f.popupTargetHint' }),
+  sel('frequency', 'popupFrequency', ['daily', 'every_open', 'once'], { default: 'daily', label: 'popupFrequency' }),
+  rel('batch', batchRel, { hintKey: 'pop.batchHint' }),
+  f('order', 'order', 'number', { default: 0 }),
+  f('startsAt', 'startsOn', 'date'),
+  f('endsAt', 'endsOn', 'date'),
+  f('isActive', 'active', 'checkbox', { default: true }),
+  {
+    name: 'display', labelKey: 'pop.section', type: 'custom', span: 2, default: { ...POPUP_DISPLAY_DEFAULTS },
+    render: ({ values, value, set }) => <PopupDisplayEditor value={value} set={set} image={values.image} title={values.title?.en} />,
+  },
+];
+
+export function PopupsPage() {
+  return (
+    <ResourcePage
+      titleKey="nav.popups" subKey="sub.popups" endpoint="/popups" sort="order" fields={popupFields} formSize="lg"
+      rowName={(r, l) => loc(r.title, l)}
+      columns={({ lang, t }) => [
+        {
+          key: 'popup', headerKey: 'f.title',
+          render: (r) => (
+            <div className="flex items-center gap-3">
+              {r.image ? <img src={fileUrl(r.image)} alt="" className="h-16 w-12 rounded-lg bg-slate-900/5 object-contain" /> : <span className="h-16 w-12 rounded-lg bg-slate-100" />}
+              <p className="max-w-xs truncate font-medium text-slate-900">{loc(r.title, lang)}</p>
+            </div>
+          ),
+        },
+        { key: 'batch', headerKey: 'f.batch', render: (r) => r.batch?.name || t('common.all') },
+        { key: 'freq', headerKey: 'f.popupFrequency', render: (r) => t(`enums.popupFrequency.${r.frequency || 'daily'}`) },
+        { key: 'window', headerKey: 'f.schedule', render: (r) => (r.startsAt || r.endsAt ? `${fmtDate(r.startsAt)} → ${fmtDate(r.endsAt)}` : '—') },
+        { key: 'status', headerKey: 'f.status', render: (r) => <EnumBadge value={r.isActive ? 'active' : 'inactive'} /> },
+      ]}
+    />
+  );
+}
+
+/* ---------- Live classes (schedule + stream link; plays inside the student app) ---------- */
+const liveFields = [
+  f('title', 'title', 'l10n', { required: true }),
+  rel('subject', subjectRel),
+  rel('batch', batchRel),
+  f('instructor', 'instructor', 'text'),
+  f('scheduledAt', 'liveStart', 'datetime-local', { required: true }),
+  f('endsAt', 'liveEnd', 'datetime-local'),
+  f('streamUrl', 'streamUrl', 'text', { placeholder: 'https://www.youtube.com/watch?v=…', hintKey: 'f.streamUrlHint' }),
+  f('thumbnail', 'thumbnail', 'file', { image: true, accept: 'image/*' }),
+  rel('recording', { endpoint: '/materials', label: (r, l) => loc(r.title, l) }, { label: 'liveRecording', hintKey: 'f.liveRecordingHint' }),
+  sel('state', 'liveState', ['auto', 'live', 'ended', 'cancelled'], { default: 'auto', label: 'liveState', hintKey: 'f.liveStateHint' }),
+  f('description', 'description', 'textarea', { rows: 2 }),
+  f('isPublished', 'published', 'checkbox', { default: true }),
+];
+
+export function LiveClassesPage() {
+  return (
+    <ResourcePage
+      titleKey="nav.live" subKey="sub.live" endpoint="/live-classes" sort="-scheduledAt" fields={liveFields} formSize="lg"
+      rowName={(r, l) => loc(r.title, l)}
+      filters={[
+        { name: 'batch', labelKey: 'f.batch', relation: batchRel },
+        { name: 'subject', labelKey: 'f.subject', relation: subjectRel },
+      ]}
+      columns={({ lang, t }) => [
+        { key: 'title', headerKey: 'f.title', render: (r) => <LText value={r.title} lang={lang} /> },
+        { key: 'subject', headerKey: 'f.subject', render: (r) => (r.subject ? loc(r.subject.name, lang) : '—') },
+        { key: 'batch', headerKey: 'f.batch', render: (r) => r.batch?.name || t('common.all') },
+        { key: 'when', headerKey: 'f.liveStart', render: (r) => fmtDateTime(r.scheduledAt) },
+        { key: 'state', headerKey: 'f.liveState', render: (r) => <Badge tone={r.state === 'live' ? 'red' : r.state === 'cancelled' ? 'slate' : 'blue'}>{t(`enums.liveState.${r.state || 'auto'}`)}</Badge> },
+        { key: 'status', headerKey: 'f.status', render: (r) => <EnumBadge value={r.isPublished ? 'published' : 'draft'} /> },
+      ]}
+    />
+  );
+}
+
 /* ---------- Banners / offers (student app home slider) ---------- */
 const bannerFields = [
   f('title', 'title', 'l10n', { required: true }),
   f('subtitle', 'subtitle', 'l10n'),
-  f('image', 'image', 'file', { image: true, accept: 'image/*' }),
+  f('image', 'image', 'file', { image: true, accept: 'image/*', crop: ['banner', 'wide', 'square'], hintKey: 'plus.crop.bannerHint' }),
   f('link', 'bannerLink', 'text', { placeholder: 'https://\u2026' }),
   rel('batch', batchRel),
   f('order', 'order', 'number', { default: 0 }),

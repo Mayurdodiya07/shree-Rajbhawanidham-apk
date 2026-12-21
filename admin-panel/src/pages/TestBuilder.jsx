@@ -18,7 +18,7 @@ const TYPES = ['daily', 'subject', 'full_length', 'mains_mock', 'pyq'];
 
 const blank = () => ({
   title: { ...E }, description: '', type: 'subject', batch: '', language: '', instructions: { ...E }, scheduledAt: '', endsAt: '', durationMinutes: 60, negativeMarking: 0, maxAttempts: 1,
-  shuffleQuestions: false, shuffleOptions: false, sections: [], mode: 'random', topics: [], blueprint: [], picks: [], status: 'draft', manual: [],
+  shuffleQuestions: false, shuffleOptions: false, allowCalculator: false, sections: [], mode: 'random', topics: [], blueprint: [], picks: [], status: 'draft', manual: [],
   count: 10, mix: { easy: 30, medium: 50, hard: 20 }, marks: 1, negative: 0,
 });
 
@@ -50,6 +50,8 @@ export default function TestBuilder() {
       try {
         const [tRes, pRes] = await Promise.all([api.get(`/tests/${id}`), api.get(`/tests/${id}/preview`)]);
         const d = tRes.data.data;
+        // original-paper tests have their own page
+        if (d.format === 'document') { nav(`/tests/${id}/document`, { replace: true }); return; }
         set({
           ...blank(), ...d, batch: d.batch?._id || '', language: d.language || '', title: { ...E, ...d.title }, instructions: { ...E, ...d.instructions },
           scheduledAt: toDateTimeInput(d.scheduledAt), endsAt: toDateTimeInput(d.endsAt), topics: (d.topics || []).map((x) => x._id || x), blueprint: (d.blueprint || []).map((b) => ({ scope: b.topic ? `topic:${b.topic}` : b.chapter ? `chapter:${b.chapter}` : b.subject ? `subject:${b.subject}` : '', difficulty: b.difficulty || '', count: b.count, section: b.section || 0 })),
@@ -93,7 +95,7 @@ export default function TestBuilder() {
     title: v.title, description: v.description, type: v.type, batch: v.batch || null, language: v.language, instructions: v.instructions,
     scheduledAt: v.scheduledAt ? new Date(v.scheduledAt).toISOString() : null, endsAt: v.endsAt ? new Date(v.endsAt).toISOString() : null,
     durationMinutes: Number(v.durationMinutes) || 60, negativeMarking: Number(v.negativeMarking) || 0, maxAttempts: Number(v.maxAttempts) || 1,
-    shuffleQuestions: v.shuffleQuestions, shuffleOptions: v.shuffleOptions, mode: v.mode, topics: v.topics,
+    shuffleQuestions: v.shuffleQuestions, shuffleOptions: v.shuffleOptions, allowCalculator: !!v.allowCalculator, mode: v.mode, topics: v.topics,
     sections: v.sections.map((s) => ({ name: s.name, durationMinutes: Number(s.durationMinutes) || 0 })),
     blueprint: v.blueprint.map((b) => { const [k, i] = String(b.scope || ':').split(':'); return { [k]: i || undefined, difficulty: b.difficulty || undefined, count: Number(b.count) || 0, section: Number(b.section) || 0 }; }),
     picks: v.picks.map((p) => ({ question: p.question._id, section: Math.min(Number(p.section) || 0, sectionCount - 1), marks: p.marks, negative: p.negative })),
@@ -101,7 +103,7 @@ export default function TestBuilder() {
   });
 
   const save = async ({ quiet = false } = {}) => {
-    if (!v.title.en?.trim()) { toast.error(t('common.required', { field: t('f.title') })); return null; }
+    if (!['en', 'gu', 'hi'].some((k) => v.title[k]?.trim())) { toast.error(t('common.required', { field: t('f.title') })); return null; }
     setSaving(true);
     try {
       const res = testId ? await api.put(`/tests/${testId}`, toPayload()) : await api.post('/tests', toPayload());
@@ -202,6 +204,7 @@ export default function TestBuilder() {
           <div className="flex flex-col justify-end gap-2">
             <label className="flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" className="h-4 w-4 accent-brand-700" checked={v.shuffleQuestions} onChange={(e) => set({ shuffleQuestions: e.target.checked })} disabled={ro} /> {t('syl.shuffleQuestions')}</label>
             <label className="flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" className="h-4 w-4 accent-brand-700" checked={v.shuffleOptions} onChange={(e) => set({ shuffleOptions: e.target.checked })} disabled={ro} /> {t('syl.shuffleOptions')}</label>
+            <label className="flex items-center gap-2 text-sm text-slate-700" title={t('plus.calcHint')}><input type="checkbox" className="h-4 w-4 accent-brand-700" checked={!!v.allowCalculator} onChange={(e) => set({ allowCalculator: e.target.checked })} /> {t('plus.allowCalc')}</label>
           </div>
           <div className="col-span-full"><label className="label">{t('f.instructions')}</label><L10nInput field={{ multiline: true }} rows={3} value={v.instructions} onChange={(x) => set({ instructions: x })} /></div>
         </div>

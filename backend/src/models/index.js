@@ -17,6 +17,22 @@ const define = (name, definition, options = {}, setup) => {
   return mongoose.models[name] || mongoose.model(name, schema);
 };
 
+/**
+ * One part of a course fee as printed on the receipt, e.g. "Academic fee" Rs 3000 + 18% GST, "Study material" Rs 3000,
+ * "Hostel / food deposit"... gstRate is a percent (0 = no GST). Used by Batch (the fee plan) and copied onto each Fee.
+ */
+const GST_RATES = [0, 5, 12, 18, 28];
+const feeHeadSchema = new Schema(
+  {
+    name: { type: String, required: [true, 'Fee head name is required'], trim: true, maxlength: 80 },
+    amount: { type: Number, required: [true, 'Fee head amount is required'], min: 0 },
+    gstRate: { type: Number, default: 0, enum: { values: GST_RATES, message: 'GST must be 0, 5, 12, 18 or 28 %' } },
+  },
+  { _id: false }
+);
+/** Amount + GST of every head, rounded to whole rupees */
+const headsTotal = (heads = []) => heads.reduce((sum, h) => sum + Math.round((h.amount || 0) * (1 + (h.gstRate || 0) / 100)), 0);
+
 const Batch = define('Batch', {
   name: { type: String, required: [true, 'Batch name is required'], trim: true },
   code: { type: String, trim: true, unique: true, sparse: true },
@@ -24,9 +40,42 @@ const Batch = define('Batch', {
   startDate: Date,
   endDate: Date,
   capacity: { type: Number, default: 100 },
-  totalFee: { type: Number, default: 0, min: 0 },
+  totalFee: { type: Number, default: 0, min: 0 }, // = total of feeHeads (incl. GST) when heads are given
+  feeHeads: { type: [feeHeadSchema], default: [] },
   status: { type: String, enum: ['upcoming', 'active', 'completed'], default: 'active', index: true },
+  // --- batch page (student app "My Batch") ---
+  banner: String, // cover image shown to this batch's students
+  examName: { type: String, trim: true }, // target examination, e.g. "GPSC PSI 2026"
+  courseDetails: String, // what the course covers, timings, medium, faculty... (plain text, new lines kept)
+  // teachers in charge (attendance / assignments). Empty = any teacher may work with this batch.
+  teachers: [ref('User')],
+}, {}, (s) => {
+  s.pre('validate', function feeFromHeads() {
+    if (this.feeHeads?.length) this.totalFee = headsTotal(this.feeHeads);
+  });
 });
+
+/**
+ * Official documents of ONE batch: syllabus, study roadmap, exam pattern, course brochure... (PDF / images / Office files).
+ * Only students of that batch see them. `section` groups documents (subject / stage / topic, e.g. "Prelims", "Stage 1").
+ */
+const BATCH_DOC_KINDS = ['syllabus', 'roadmap', 'exam_pattern', 'course', 'other'];
+const BatchDocument = define(
+  'BatchDocument',
+  {
+    batch: ref('Batch', { required: [true, 'Batch is required'], index: true }),
+    kind: { type: String, enum: BATCH_DOC_KINDS, required: true, index: true },
+    title: { type: String, required: [true, 'Title is required'], trim: true },
+    description: String,
+    section: { type: String, trim: true },
+    url: { type: String, required: [true, 'Upload a file'] },
+    fileName: String,
+    order: { type: Number, default: 0 },
+    isPublished: { type: Boolean, default: true },
+  },
+  {},
+  (sc) => sc.index({ batch: 1, kind: 1, order: 1 })
+);
 
 const Subject = define('Subject', {
   name: l10n(true),
@@ -48,6 +97,8 @@ const Subject = define('Subject', {
 const Syllabus = define('Syllabus', {
   name: l10n(true),
   description: String,
+  /** batches that see this syllabus in the app; empty = every batch (how all older syllabi behave) */
+  batches: [ref('Batch')],
   status: { type: String, enum: ['draft', 'published'], default: 'draft', index: true },
   order: { type: Number, default: 0 },
   isActive: { type: Boolean, default: true },
@@ -102,6 +153,64 @@ const Banner = define('Banner', {
   isActive: { type: Boolean, default: true },
 });
 
+/** Pop-up shown on top of the student app when it opens (offer, announcement). Managed by the admin. */
+const AppPopup = define('AppPopup', {
+  title: l10n(true),
+  image: String,
+  link: String, // opened in the app's reader / browser when the student taps the pop-up
+  target: { type: String, enum: ['none', 'fees', 'tests', 'study', 'roadmap', 'current_affairs', 'events', 'ai_tutor', 'live', 'downloads'], default: 'none' },
+  batch: ref('Batch'),
+  /** how often one student sees it */
+  frequency: { type: String, enum: ['every_open', 'daily', 'once'], default: 'daily' },
+  order: { type: Number, default: 0 },
+  startsAt: Date,
+  endsAt: Date,
+  isActive: { type: Boolean, default: true },
+  /**
+   * How the app draws the pop-up (the admin preview uses the same rules). Sizes are in phone "dp" (= CSS px on the
+   * preview phone); percentages are of the usable screen. Older pop-ups without this get the defaults below.
+   */
+  display: {
+    fit: { type: String, enum: ['contain', 'cover', 'original'], default: 'contain' },
+    widthMode: { type: String, enum: ['auto', 'percent', 'custom'], default: 'percent' },
+    width: { type: Number, min: 10, max: 2000, default: 90 },
+    heightMode: { type: String, enum: ['auto', 'percent', 'custom'], default: 'auto' },
+    height: { type: Number, min: 10, max: 3000, default: 70 },
+    maxWidth: { type: Number, min: 100, max: 2000, default: 480 }, // dp
+    maxHeight: { type: Number, min: 20, max: 100, default: 85 }, // % of the usable screen height
+    position: { type: String, enum: ['center', 'top', 'bottom'], default: 'center' },
+    overlay: { type: Boolean, default: true },
+    overlayOpacity: { type: Number, min: 0, max: 100, default: 75 },
+    radius: { type: Number, min: 0, max: 60, default: 16 },
+    border: { type: Boolean, default: false },
+    borderWidth: { type: Number, min: 1, max: 12, default: 2 },
+    borderColor: { type: String, match: /^#[0-9a-fA-F]{6}$/, default: '#ffffff' },
+    showClose: { type: Boolean, default: true },
+    closePosition: { type: String, enum: ['top_right', 'top_left', 'outside', 'below'], default: 'outside' },
+  },
+});
+
+/** A scheduled live class. The stream itself is a link (YouTube Live etc.) that plays inside the app. */
+const LiveClass = define(
+  'LiveClass',
+  {
+    title: l10n(true),
+    subject: ref('Subject'),
+    batch: ref('Batch', { index: true }),
+    instructor: { type: String, trim: true },
+    thumbnail: String,
+    description: String,
+    streamUrl: { type: String, trim: true }, // YouTube live / video link or any web player page
+    scheduledAt: { type: Date, required: [true, 'Start time is required'], index: true },
+    endsAt: Date,
+    /** admin can force the state; "auto" works it out from the times */
+    state: { type: String, enum: ['auto', 'live', 'ended', 'cancelled'], default: 'auto' },
+    recording: ref('Material'), // lecture recording attached after the class
+    isPublished: { type: Boolean, default: true },
+  },
+  {}
+);
+
 /** Roadmap: 3 years -> 12 quarters, each with topics */
 const Quarter = define(
   'Quarter',
@@ -148,7 +257,8 @@ const Question = define(
     subtopic: ref('Topic'),
     type: { type: String, enum: QUESTION_TYPES, default: 'mcq', index: true },
     language: { type: String, enum: ['', 'en', 'gu', 'hi'], default: '' },
-    question: l10n(true),
+    // text in at least one language (a Gujarati-only paper is fine); checked in the pre-validate hook below
+    question: l10n(false),
     passage: l10n(false),
     image: String,
     options: {
@@ -173,10 +283,13 @@ const Question = define(
     tags: [String],
     status: { type: String, enum: ['draft', 'reviewed', 'published'], default: 'published', index: true },
     isActive: { type: Boolean, default: true },
+    /** staff opened this question for the Daily Quiz / practice (questions of finished tests are used automatically) */
+    practice: { type: Boolean, default: false, index: true },
   },
   {},
   (sc) =>
     sc.pre('validate', function checkAnswer() {
+      if (!anyText(this.question)) this.invalidate('question', 'Question text is required');
       const type = this.type || 'mcq';
       const n = this.options ? this.options.length : 0;
       if (SINGLE_TYPES.includes(type) && !(Number.isInteger(this.correctIndex) && this.correctIndex >= 0 && this.correctIndex < n)) this.invalidate('correctIndex', 'Select the correct option');
@@ -186,8 +299,11 @@ const Question = define(
     })
 );
 
+/** a file in the private upload store (backend/private); `key` is the stored file name, never a public URL */
+const PRIVATE_FILE = { key: { type: String, required: true }, name: String, size: Number, mime: String };
+
 const Test = define('Test', {
-  title: l10n(true),
+  title: l10n(false), // at least one language, see the hook at the end
   type: { type: String, enum: ['daily', 'subject', 'full_length', 'mains_mock', 'pyq'], default: 'subject', index: true },
   subject: ref('Subject'),
   batch: ref('Batch', { index: true }),
@@ -211,10 +327,53 @@ const Test = define('Test', {
   shuffleQuestions: { type: Boolean, default: false },
   shuffleOptions: { type: Boolean, default: false },
   maxAttempts: { type: Number, min: 1, default: 1 },
+  /** an on-screen calculator is offered during this test only when staff switch it on */
+  allowCalculator: { type: Boolean, default: false },
   /** frozen copy of every question (text, answer key, marks, subject/chapter/topic) taken when the test is published */
   items: [Schema.Types.Mixed],
   publishedAt: Date,
-});
+  /**
+   * 'questions' = built from the question bank (builder / AI import); 'document' = the ORIGINAL paper (PDF / images) is
+   * shown to students as-is and they fill an OMR-style answer sheet. No AI is involved.
+   */
+  format: { type: String, enum: ['questions', 'document'], default: 'questions', index: true },
+  /** document tests only. Files live in the private store (never public); students get them through checked routes. */
+  paper: {
+    files: [PRIVATE_FILE], // question paper pages, in order
+    keyFiles: [PRIVATE_FILE], // answer key (released after submit, per answerMode)
+    solutionFiles: [PRIVATE_FILE], // detailed solutions (same rule)
+    extraFiles: [PRIVATE_FILE], // extra study material (same rule)
+    questionCount: { type: Number, min: 0, max: 500, default: 0 },
+    optionCount: { type: Number, min: 2, max: 6, default: 4 },
+    /** correct option per question (0 = A); null = not known yet -> that question waits for manual evaluation */
+    answers: [{ type: Number, default: null }],
+    marks: { type: Number, min: 0, default: 1 }, // per question
+    negative: { type: Number, min: 0, default: 0 }, // per wrong answer
+    /** auto = every answer must be entered before publishing; manual = publish now, enter / complete the key later */
+    evaluation: { type: String, enum: ['auto', 'manual'], default: 'auto' },
+  },
+  /** when the student sees the score: right after submitting, after the end time, or when staff release it */
+  resultMode: { type: String, enum: ['immediate', 'after_end', 'manual'], default: 'immediate' },
+  resultsReleased: { type: Boolean, default: false },
+  /** when correct answers / explanations / key and solution files are shown */
+  answerMode: { type: String, enum: ['after_submit', 'after_end', 'never'], default: 'after_submit' },
+  /**
+   * Original-paper tests: whether students may DOWNLOAD / PRINT files to keep (a hard copy). Everything is off by default
+   * and is only ever allowed after the scheduled end time (checked on the server clock); before that the paper stays
+   * view-only inside the app exactly as before.
+   */
+  release: {
+    when: { type: String, enum: ['after_end'], default: 'after_end' },
+    paperDownload: { type: Boolean, default: false },
+    paperPrint: { type: Boolean, default: false },
+    keyDownload: { type: Boolean, default: false },
+    solutionDownload: { type: Boolean, default: false },
+  },
+}, {}, (sc) =>
+  sc.pre('validate', function checkTitle() {
+    if (!anyText(this.title)) this.invalidate('title', 'Test title is required');
+  })
+);
 
 const Attempt = define('Attempt', {
   test: ref('Test', { required: true, index: true }),
@@ -228,9 +387,11 @@ const Attempt = define('Attempt', {
   correct: { type: Number, default: 0 },
   wrong: { type: Number, default: 0 },
   unanswered: { type: Number, default: 0 },
+  /** answered questions that have no answer key yet (document tests with manual evaluation) */
+  pending: { type: Number, default: 0 },
   timeTakenSeconds: Number,
   submittedAt: { type: Date, default: Date.now },
-});
+}, {}, (sc) => sc.index({ test: 1, student: 1, attemptNo: 1 }, { unique: true, name: 'one_row_per_attempt' })); // a double submit can never store two rows
 
 const Material = define('Material', {
   title: l10n(true),
@@ -247,6 +408,8 @@ const Material = define('Material', {
   language: { type: String, enum: ['', 'en', 'gu', 'hi', 'all'], default: '' },
   thumbnail: String,
   part: { type: String, trim: true },
+  /** students may save this file inside the app (encrypted, viewable only there); never shared out */
+  allowDownload: { type: Boolean, default: false },
   publishedOn: Date,
   isPublished: { type: Boolean, default: true },
 });
@@ -274,6 +437,8 @@ const Notice = define('Notice', {
   batch: ref('Batch'),
   priority: { type: String, enum: ['normal', 'important', 'urgent'], default: 'normal', index: true },
   attachmentUrl: String,
+  // page of the student app a tap on this notice opens; 'none' = show the full notice
+  target: { type: String, enum: ['none', 'fees', 'tests', 'study', 'roadmap', 'current_affairs', 'events', 'ai_tutor'], default: 'none' },
   publishAt: { type: Date, default: Date.now },
   isPublished: { type: Boolean, default: true },
   createdBy: ref('User'),
@@ -283,7 +448,7 @@ const Event = define('Event', {
   title: l10n(true),
   type: {
     type: String,
-    enum: ['guest_lecture', 'mock_interview', 'daf_session', 'workshop', 'mentorship', 'test', 'other'],
+    enum: ['guest_lecture', 'mock_interview', 'daf_session', 'workshop', 'mentorship', 'test', 'exam', 'lecture', 'holiday', 'important', 'other'],
     default: 'guest_lecture',
     index: true,
   },
@@ -294,6 +459,12 @@ const Event = define('Event', {
   link: String,
   batch: ref('Batch'),
   description: String,
+  allDay: { type: Boolean, default: false },
+  /** minutes before start the app reminds students (empty = no reminder) */
+  remindMinutes: { type: Number, min: 0, max: 10080 },
+  /** optional page in the app this event opens: a lecture / study material, or a live class */
+  material: ref('Material'),
+  liveClass: ref('LiveClass'),
 });
 
 const MentorNote = define('MentorNote', {
@@ -327,6 +498,7 @@ const Fee = define(
     student: ref('User', { required: true, index: true }),
     batch: ref('Batch'),
     totalAmount: { type: Number, required: [true, 'Total fee is required'], min: 0 },
+    heads: { type: [feeHeadSchema], default: [] }, // the batch's fee plan when this record was made (for the receipt)
     discount: { type: Number, default: 0, min: 0 },
     netAmount: { type: Number, default: 0 },
     paidAmount: { type: Number, default: 0 },
@@ -340,11 +512,30 @@ const Fee = define(
         mode: { type: String, enum: ['cash', 'upi', 'bank', 'cheque', 'online'], default: 'cash' },
         reference: String,
         note: String,
+        receiptNo: { type: String, index: true, sparse: true }, // RBSD/2026-27/000001, given when the payment is recorded
       },
     ],
   },
   {},
-  (s) =>
+  (s) => {
+    // every recorded (= verified) payment gets a unique receipt number, numbered per financial year (April-March)
+    s.pre('save', async function numberReceipts() {
+      const Counter = mongoose.model('Counter');
+      for (const p of this.payments) {
+        if (p.receiptNo) continue;
+        const d = new Date(p.date || Date.now());
+        const fy = d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1;
+        const label = `${fy}-${String((fy + 1) % 100).padStart(2, '0')}`;
+        const c = await Counter.findByIdAndUpdate(`receipt-${label}`, { $inc: { seq: 1 } }, { returnDocument: 'after', upsert: true });
+        p.receiptNo = `RBSD/${label}/${String(c.seq).padStart(6, '0')}`;
+      }
+    });
+    // keep the batch's fee breakdown with the record, so later changes to the batch never alter old receipts
+    s.pre('save', async function copyHeads() {
+      if (!this.isNew || this.heads?.length || !this.batch) return;
+      const batch = await mongoose.model('Batch').findById(this.batch).select('feeHeads totalFee').lean();
+      if (batch?.feeHeads?.length && batch.totalFee === this.totalAmount) this.heads = batch.feeHeads;
+    });
     s.pre('save', function computeFee() {
       this.netAmount = Math.max(this.totalAmount - (this.discount || 0), 0);
       this.paidAmount = this.payments.reduce((sum, p) => sum + p.amount, 0);
@@ -352,7 +543,81 @@ const Fee = define(
       if (this.paidAmount <= 0) this.status = 'pending';
       else if (this.dueAmount > 0) this.status = 'partial';
       else this.status = 'paid';
-    })
+    });
+  }
+);
+
+/** A feed we pull current-affairs content from: a YouTube playlist/channel (videos) or a news RSS feed (headlines). */
+const CurrentAffairsSource = define('CurrentAffairsSource', {
+  title: { type: String, required: [true, 'Name is required'], trim: true },
+  kind: { type: String, enum: ['youtube', 'rss'], default: 'youtube' },
+  category: { type: String, enum: ['video', 'news'], default: 'video' },
+  url: { type: String, required: [true, 'Link is required'], trim: true }, // feed URL (a YouTube link is converted to its feed)
+  language: { type: String, enum: ['en', 'hi', 'gu'], default: 'gu' },
+  isActive: { type: Boolean, default: true },
+  lastFetchedAt: Date,
+  lastError: String,
+  itemCount: { type: Number, default: 0 },
+});
+
+/** One video / headline pulled from a source. Refreshed automatically; the admin can hide or delete items. */
+const CurrentAffairsItem = define(
+  'CurrentAffairsItem',
+  {
+    source: ref('CurrentAffairsSource', { required: true, index: true }),
+    category: { type: String, enum: ['video', 'news'], required: true, index: true },
+    language: { type: String, enum: ['en', 'hi', 'gu'], default: 'gu', index: true },
+    title: { type: String, required: true, trim: true },
+    link: { type: String, required: true },
+    videoId: String,
+    thumbnail: String,
+    summary: String,
+    sourceName: String,
+    guid: { type: String, required: true },
+    publishedAt: { type: Date, default: Date.now, index: true },
+    isHidden: { type: Boolean, default: false },
+  },
+  {},
+  (s) => s.index({ source: 1, guid: 1 }, { unique: true })
+);
+
+/** Newspapers (read inside the app) and free books / official study sites that the admin curates. */
+const ReadingLink = define('ReadingLink', {
+  kind: { type: String, enum: ['newspaper', 'book'], default: 'newspaper', index: true },
+  title: { type: String, required: [true, 'Name is required'], trim: true },
+  url: { type: String, required: [true, 'Link is required'], trim: true },
+  language: { type: String, enum: ['en', 'hi', 'gu', 'all'], default: 'en' },
+  description: { type: String, trim: true },
+  order: { type: Number, default: 0 },
+  isActive: { type: Boolean, default: true },
+});
+
+/** One Razorpay checkout attempt (UPI / card / netbanking / EMI). Becomes a Fee payment once captured. */
+const GatewayPayment = define(
+  'GatewayPayment',
+  {
+    student: ref('User', { required: true, index: true }),
+    fee: ref('Fee', { required: true, index: true }),
+    amount: { type: Number, required: true, min: 1 },
+    currency: { type: String, default: 'INR' },
+    orderId: { type: String, required: true, unique: true },
+    paymentId: { type: String, index: true, sparse: true },
+    status: { type: String, enum: ['created', 'paid', 'failed', 'refunded'], default: 'created', index: true },
+    method: { type: String, index: true }, // upi | card | netbanking | wallet | emi | ...
+    cardNetwork: String,
+    cardType: String, // credit | debit
+    cardLast4: String,
+    bank: String,
+    wallet: String,
+    vpa: String,
+    emi: Boolean,
+    gatewayFee: { type: Number, default: 0 }, // rupees, incl. GST
+    gatewayTax: { type: Number, default: 0 },
+    errorDescription: String,
+    paidAt: Date,
+    settled: { type: Boolean, default: false }, // already added to the Fee's payments
+  },
+  {}
 );
 
 /** Offline-payment QR codes / UPI IDs the admin shows students (Google Pay, PhonePe, bank QR...) */
@@ -406,6 +671,24 @@ const Admission = define(
     parentPhone2: { type: String, trim: true },
     parentJob: { type: String, trim: true },
     documents: [{ title: String, url: String }],
+    /** AI reading of the leaving / caste / birth certificate against the chosen caste (a helper; the office still verifies) */
+    aiCheck: {
+      status: { type: String, enum: ['pending', 'verified', 'partial', 'mismatch', 'not_found', 'unreadable', 'error'] },
+      caste: String,
+      docTitle: String,
+      docUrl: String,
+      documentType: String,
+      casteFound: String,
+      matchedSamaj: String,
+      nameFound: String,
+      nameMatches: Boolean,
+      confidence: Number,
+      reason: String,
+      model: String,
+      checkedAt: Date,
+      /** checked live in the app while the form was filled (else on the server after submission) */
+      atForm: Boolean,
+    },
     rulesAccepted: { type: Boolean, default: false },
     rulesAcceptedAt: Date,
     payment: {
@@ -528,8 +811,36 @@ const AuditLog = define('AuditLog', {
   summary: String,
 });
 
+/** One row per AI request: who, what, tokens, outcome. Cost stays 0 on the free tier. */
+const AiUsage = define('AiUsage', {
+  student: ref('User', { index: true }),
+  user: ref('User'),
+  kind: { type: String, enum: ['ask', 'practice', 'admin_test', 'admin_questions', 'admin_assistant', 'admin_import', 'admission_check'], index: true },
+  provider: String,
+  model: String,
+  inputTokens: { type: Number, default: 0 },
+  outputTokens: { type: Number, default: 0 },
+  ok: { type: Boolean, default: true, index: true },
+  errorCode: String,
+  errorMessage: String,
+  ms: Number,
+  estimatedCostUsd: { type: Number, default: 0 },
+}, {}, (sc) => sc.index({ createdAt: -1 }));
+
+/** A student's AI tutor conversation. Answers here are AI-generated, never official material. */
+const AiChat = define('AiChat', {
+  student: ref('User', { required: true, index: true }),
+  title: String,
+  topic: ref('Topic'),
+  messages: [{ role: { type: String, enum: ['user', 'assistant'] }, text: String, sources: [Schema.Types.Mixed], at: { type: Date, default: Date.now } }],
+});
+
 module.exports = {
-  QUESTION_TYPES, SINGLE_TYPES, AUTO_TYPES, Syllabus, Chapter, Topic, RoadmapItem, SyllabusProgress, AuditLog,
-  User, Batch, Subject, Banner, Quarter, Question, Test, Attempt, Material,
-  Submission, Notice, Event, MentorNote, StudentMilestone, Fee, PaymentAccount, PaymentRequest, Setting, Admission, LectureProgress, Bookmark, StudyLog, TopicProgress,
+  BatchDocument, BATCH_DOC_KINDS, AiUsage, AiChat, QUESTION_TYPES, SINGLE_TYPES, AUTO_TYPES, Syllabus, Chapter, Topic, RoadmapItem, SyllabusProgress, AuditLog,
+  GST_RATES, headsTotal,
+  User, Batch, Subject, Banner, AppPopup, LiveClass, Quarter, Question, Test, Attempt, Material,
+  Submission, Notice, Event, MentorNote, StudentMilestone, Fee, GatewayPayment, CurrentAffairsSource, CurrentAffairsItem, ReadingLink, PaymentAccount, PaymentRequest, Setting, Admission, LectureProgress, Bookmark, StudyLog, TopicProgress,
+  ...require('./modules'),
+  ...require('./extras'),
+  ...require('./books'),
 };

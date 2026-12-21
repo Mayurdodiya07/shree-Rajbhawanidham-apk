@@ -12,14 +12,36 @@ import '../core/theme.dart';
 import '../widgets/async_view.dart';
 import '../widgets/avatar.dart';
 import '../widgets/brand.dart';
+import '../widgets/linkified_text.dart';
+import 'notice_detail_screen.dart';
 import '../widgets/server_dialog.dart';
+import 'ai_tutor_screen.dart';
+import 'profile_screen.dart';
 import 'fees_screen.dart';
+import 'free_ai_screen.dart';
 import 'study_screen.dart';
+import '../widgets/ui_kit.dart';
+import 'assignments_screen.dart';
+import 'attendance_screen.dart';
+import 'notifications_screen.dart';
+import '../core/push_routes.dart';
+import 'analytics_screen.dart';
+import 'calculator_screen.dart';
+import 'calendar_screen.dart';
+import 'doubts_screen.dart';
+import 'notes_screen.dart';
+import 'quiz_screen.dart';
+import 'search_screen.dart';
+import 'settings_screen.dart';
+import 'study_timer_screen.dart';
 
 const _kVersion = '1.0.0';
 
 class MoreScreen extends StatelessWidget {
-  const MoreScreen({super.key});
+  const MoreScreen({super.key, this.onOpenTab});
+
+  /// lets "My Batch" shortcuts jump to the Roadmap / Tests / Study tabs
+  final void Function(int tab)? onOpenTab;
 
   void _push(BuildContext context, String title, Widget body) =>
       Navigator.of(context).push(MaterialPageRoute(builder: (_) => _Page(title: title, body: body)));
@@ -80,6 +102,8 @@ class MoreScreen extends StatelessWidget {
     );
   }
 
+  void _go(BuildContext context, Widget page) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => page));
+
   void _pickLanguage(BuildContext context) {
     final s = Session.instance;
     showModalBottomSheet<void>(
@@ -95,7 +119,7 @@ class MoreScreen extends StatelessWidget {
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-              child: Align(alignment: Alignment.centerLeft, child: Text(tr('languageHint'), style: const TextStyle(color: kMuted, fontSize: 12.5))),
+              child: Align(alignment: Alignment.centerLeft, child: Text(tr('languageHint'), style: TextStyle(color: kMuted, fontSize: 12.5))),
             ),
             for (final l in const [('en', 'English'), ('gu', 'ગુજરાતી'), ('hi', 'हिन्दी')])
               ListTile(
@@ -133,8 +157,12 @@ class MoreScreen extends StatelessWidget {
             Card(
               child: ListTile(
                 contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                onTap: () => _photoSheet(context),
-                leading: Stack(
+                // the card opens My Profile (details, edit, batch, fees); the photo itself opens the photo menu
+                onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ProfileScreen(onOpenTab: onOpenTab))),
+                trailing: Icon(Icons.chevron_right_rounded, color: kMuted),
+                leading: GestureDetector(
+                  onTap: () => _photoSheet(context),
+                  child: Stack(
                   clipBehavior: Clip.none,
                   children: [
                     const StudentAvatar(radius: 28),
@@ -149,43 +177,61 @@ class MoreScreen extends StatelessWidget {
                     ),
                   ],
                 ),
+                ),
                 title: Text(s.name, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
                 subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text([s.user?['rollNo'], s.user?['phone'] ?? s.user?['email']].where((e) => e != null).join('\n')),
                   const SizedBox(height: 6),
                   Row(children: [
-                    Expanded(child: ClipRRect(borderRadius: BorderRadius.circular(4), child: LinearProgressIndicator(value: pct / 100, minHeight: 5, color: kOrange, backgroundColor: const Color(0xFFFFE4D0)))),
+                    Expanded(child: ClipRRect(borderRadius: BorderRadius.circular(4), child: LinearProgressIndicator(value: pct / 100, minHeight: 5, color: kOrange, backgroundColor: kPeachStrong))),
                     const SizedBox(width: 8),
-                    Text(tr('profileComplete', {'p': '$pct'}), style: const TextStyle(fontSize: 11.5, color: kMuted)),
+                    Text(tr('profileComplete', {'p': '$pct'}), style: TextStyle(fontSize: 11.5, color: kMuted)),
                   ]),
                 ]),
               ),
             ),
-            const SizedBox(height: 12),
-            _Tile(Icons.campaign, const Color(0xFFEA580C), tr('notices'), () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const NoticesPage()))),
-            _Tile(Icons.event, const Color(0xFF2563EB), tr('events'), () => _push(context, tr('events'), const _Events())),
-            _Tile(Icons.flag, const Color(0xFF059669), tr('goalChecklist'), () => _push(context, tr('goalChecklist'), const _Milestones())),
-            _Tile(Icons.account_balance_wallet, const Color(0xFFD97706), tr('myFees'), () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const FeesPage()))),
-            _Tile(Icons.bookmark, const Color(0xFF7C3AED), tr('savedItems'), () => _push(context, tr('savedItems'), const _Saved())),
-            _Tile(Icons.history, const Color(0xFF0D9488), tr('studyHistory'), () => _push(context, tr('studyHistory'), const _History())),
-            _Tile(Icons.emoji_events, const Color(0xFFCA8A04), tr('achievements'), () => _push(context, tr('achievements'), const _Achievements())),
-            _Tile(Icons.language, const Color(0xFF7C3AED), tr('language'), () => _pickLanguage(context), trailing: const {'en': 'English', 'gu': 'ગુજરાતી', 'hi': 'हिन्दी'}[s.lang]),
-            _Tile(Icons.support_agent, const Color(0xFF2563EB), tr('helpSupport'), () => _push(context, tr('helpSupport'), const _Help())),
-            _Tile(Icons.privacy_tip, const Color(0xFF475569), tr('privacyPolicy'), () => _push(context, tr('privacyPolicy'), const _TextPage('privacy'))),
-            _Tile(Icons.gavel, const Color(0xFF475569), tr('terms'), () => _push(context, tr('terms'), const _TextPage('terms'))),
-            _Tile(Icons.info_outline, const Color(0xFF475569), tr('aboutApp'), () => _push(context, tr('aboutApp'), const _About())),
-            StatefulBuilder(
-              builder: (ctx, setState) => _Tile(
-                Icons.dns,
-                const Color(0xFF64748B),
-                tr('serverAddress'),
-                () async {
-                  await showServerDialog(ctx);
-                  setState(() {});
-                },
-                trailing: ServerConfig.url.replaceFirst('http://', ''),
-              ),
-            ),
+            // ---- grouped menu (design system: MenuGroup / MenuRow) ----
+            MenuGroup(title: tr('grpAccount'), children: [
+              MenuRow(icon: Icons.person_rounded, color: kOrange, label: tr('myProfile'), subtitle: tr('profileComplete', {'p': '$pct'}), onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ProfileScreen(onOpenTab: onOpenTab)))),
+              MenuRow(icon: Icons.groups_rounded, color: kAccentBlue, label: tr('myBatch'), onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ProfileScreen(initialTab: 1, onOpenTab: onOpenTab)))),
+              MenuRow(icon: Icons.receipt_long_rounded, color: kAccentTeal, label: tr('myFees'), onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const FeesPage()))),
+            ]),
+            MenuGroup(title: tr('grpLearning'), children: [
+              MenuRow(icon: Icons.insights_rounded, color: kAccentPurple, label: tr('myPerformance'), subtitle: tr('myPerformanceSub'), onTap: () => _go(context, const AnalyticsScreen())),
+              MenuRow(icon: Icons.local_fire_department_rounded, color: kOrange, label: tr('dailyQuiz'), subtitle: tr('dailyQuizSubShort'), onTap: () => _go(context, const QuizScreen())),
+              MenuRow(icon: Icons.calendar_month_rounded, color: kAccentBlue, label: tr('calendar'), subtitle: tr('calendarSub'), onTap: () => _go(context, const CalendarScreen())),
+              MenuRow(icon: Icons.timer_rounded, color: kAccentTeal, label: tr('studyTimer'), subtitle: tr('studyTimerSub'), onTap: () => _go(context, const StudyTimerScreen())),
+              MenuRow(icon: Icons.replay_circle_filled_rounded, color: const Color(0xFFC2410C), label: tr('revisionReminders'), onTap: () => _go(context, const StudyTimerScreen(initialTab: 2))),
+              MenuRow(icon: Icons.sticky_note_2_rounded, color: kAccentTeal, label: tr('myNotes'), onTap: () => _go(context, const NotesScreen())),
+              MenuRow(icon: Icons.calculate_rounded, color: kAccentBlue, label: tr('calculator'), onTap: () => _go(context, const CalculatorScreen())),
+              MenuRow(icon: Icons.auto_awesome_rounded, color: kBrand, label: tr('aiTutor'), onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AiTutorScreen()))),
+              MenuRow(icon: Icons.forum_rounded, color: kSuccess, label: tr('freeAi'), onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const FreeAiScreen()))),
+              MenuRow(icon: Icons.assignment_rounded, color: kAccentPurple, label: tr('assignments'), onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AssignmentsScreen()))),
+              MenuRow(icon: Icons.event_available_rounded, color: kSuccess, label: tr('attendance'), onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AttendanceScreen()))),
+              MenuRow(icon: Icons.event_rounded, color: kAccentBlue, label: tr('events'), onTap: () => _push(context, tr('events'), const _Events())),
+              MenuRow(icon: Icons.flag_rounded, color: kSuccess, label: tr('goalChecklist'), onTap: () => _push(context, tr('goalChecklist'), const _Milestones())),
+              MenuRow(icon: Icons.bookmark_rounded, color: kAccentPurple, label: tr('savedItems'), onTap: () => _push(context, tr('savedItems'), const _Saved())),
+              MenuRow(icon: Icons.history_rounded, color: kAccentTeal, label: tr('studyHistory'), onTap: () => _push(context, tr('studyHistory'), const _History())),
+              MenuRow(icon: Icons.emoji_events_rounded, color: kWarning, label: tr('achievements'), onTap: () => _push(context, tr('achievements'), const _Achievements())),
+            ]),
+            MenuGroup(title: tr('grpCommunication'), children: [
+              MenuRow(icon: Icons.contact_support_rounded, color: kAccentPurple, label: tr('doubts'), subtitle: tr('doubtsSub'), onTap: () => _go(context, const DoubtsScreen())),
+              MenuRow(icon: Icons.notifications_active_rounded, color: kError, label: tr('notifications'), onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const NotificationsScreen(onOpen: openPushTarget)))),
+              MenuRow(icon: Icons.campaign_rounded, color: kOrange, label: tr('announcements'), onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const NoticesPage()))),
+            ]),
+            MenuGroup(title: tr('grpPreferences'), children: [
+              MenuRow(icon: Icons.tune_rounded, color: kOrange, label: tr('settings'), subtitle: tr('settingsSub'), onTap: () => _go(context, const SettingsScreen())),
+              MenuRow(icon: Icons.search_rounded, color: kAccentBlue, label: tr('search'), onTap: () => _go(context, const SearchScreen())),
+              MenuRow(icon: Icons.translate_rounded, color: kAccentPurple, label: tr('language'), trailing: const {'en': 'English', 'gu': 'ગુજરાતી', 'hi': 'हिन्दी'}[s.lang], onTap: () => _pickLanguage(context)),
+              MenuRow(icon: Icons.support_agent_rounded, color: kAccentBlue, label: tr('helpSupport'), onTap: () => _push(context, tr('helpSupport'), const _Help())),
+            ]),
+            MenuGroup(title: tr('grpInformation'), children: [
+              MenuRow(icon: Icons.privacy_tip_rounded, color: kMuted, label: tr('privacyPolicy'), onTap: () => _push(context, tr('privacyPolicy'), const _TextPage('privacy'))),
+              MenuRow(icon: Icons.gavel_rounded, color: kMuted, label: tr('terms'), onTap: () => _push(context, tr('terms'), const _TextPage('terms'))),
+              // the server address lives inside About (and on the login screen), not in the student menu
+              MenuRow(icon: Icons.info_outline_rounded, color: kMuted, label: tr('aboutApp'), trailing: _kVersion, onTap: () => _push(context, tr('aboutApp'), const _About())),
+            ]),
+            const SizedBox(height: 18),
             const SizedBox(height: 6),
             Container(
               height: 110,
@@ -230,36 +276,6 @@ class MoreScreen extends StatelessWidget {
   }
 }
 
-class _Tile extends StatelessWidget {
-  const _Tile(this.icon, this.color, this.label, this.onTap, {this.trailing});
-  final IconData icon;
-  final Color color;
-  final String label;
-  final VoidCallback onTap;
-  final String? trailing;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.only(bottom: 8),
-        child: Card(
-          child: ListTile(
-            leading: Container(
-              width: 40,
-              height: 40,
-              decoration: BoxDecoration(color: color.withValues(alpha: 0.13), borderRadius: BorderRadius.circular(12)),
-              child: Icon(icon, color: color),
-            ),
-            title: Text(label, style: const TextStyle(fontWeight: FontWeight.w700)),
-            trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-              if (trailing != null) Text(trailing!, style: const TextStyle(color: kMuted)),
-              const Icon(Icons.chevron_right, color: kMuted),
-            ]),
-            onTap: onTap,
-          ),
-        ),
-      );
-}
-
 class _Page extends StatelessWidget {
   const _Page({required this.title, required this.body});
   final String title;
@@ -295,7 +311,10 @@ class _Notices extends StatelessWidget {
             : PageList(children: [
                 for (final n in items) ...[
                   Card(
-                    child: Padding(
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: () => openNotice(context, n),
+                      child: Padding(
                       padding: const EdgeInsets.all(14),
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                         Row(children: [
@@ -303,24 +322,39 @@ class _Notices extends StatelessWidget {
                             Container(
                               margin: const EdgeInsets.only(right: 8),
                               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                              decoration: BoxDecoration(color: n['priority'] == 'urgent' ? const Color(0xFFFEE2E2) : const Color(0xFFFEF3C7), borderRadius: BorderRadius.circular(10)),
+                              decoration: BoxDecoration(color: n['priority'] == 'urgent' ? kTintRed : kTintAmber, borderRadius: BorderRadius.circular(10)),
                               child: Text(tr('priority_${n['priority']}').toUpperCase(), style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: n['priority'] == 'urgent' ? Colors.red : const Color(0xFFB45309))),
                             ),
-                          Text(fmtDate(n['publishAt']), style: const TextStyle(color: kMuted, fontSize: 12.5)),
+                          Text(fmtDate(n['publishAt']), style: TextStyle(color: kMuted, fontSize: 12.5)),
                         ]),
                         const SizedBox(height: 6),
                         Text(loc(n['title']), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
                         if (loc(n['body']).isNotEmpty) ...[
                           const SizedBox(height: 6),
-                          Text(loc(n['body']), style: const TextStyle(height: 1.45)),
+                          LinkifiedText(loc(n['body']), style: TextStyle(height: 1.45, color: kInk), readerTitle: loc(n['title'])),
                         ],
+                        const SizedBox(height: 8),
+                        Row(children: [
+                          Icon(noticeTargets.contains('${n['target']}') ? Icons.arrow_forward_rounded : Icons.open_in_full_rounded, size: 15, color: kOrange),
+                          const SizedBox(width: 4),
+                          Text(noticeTargets.contains('${n['target']}') ? tr('openTargetN', {'p': noticeTargetName('${n['target']}')}) : tr('readFullNotice'), style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: kOrange)),
+                        ]),
                       ]),
+                    ),
                     ),
                   ),
                   const SizedBox(height: 10),
                 ],
               ]),
       );
+}
+
+/// "Events" as its own page (used from More and from a notice that points to it).
+class EventsPage extends StatelessWidget {
+  const EventsPage({super.key});
+
+  @override
+  Widget build(BuildContext context) => Scaffold(appBar: BrandAppBar(title: tr('events')), body: const _Events());
 }
 
 class _Events extends StatefulWidget {
@@ -381,7 +415,7 @@ class _Milestones extends StatelessWidget {
                 for (final m in items.where((x) => x['group'] == key)) ...[
                   Card(
                     child: ListTile(
-                      leading: Icon(m['done'] == true ? Icons.check_circle : Icons.radio_button_unchecked, color: m['done'] == true ? const Color(0xFF059669) : const Color(0xFFCBD5E1)),
+                      leading: Icon(m['done'] == true ? Icons.check_circle : Icons.radio_button_unchecked, color: m['done'] == true ? const Color(0xFF059669) : kLine),
                       title: Text(loc(m['title']), style: const TextStyle(fontWeight: FontWeight.w600)),
                       subtitle: Text(loc(m['detail']) + (m['done'] == true ? '\n${tr('doneOn', {'d': fmtDate(m['doneAt'])})}' : '')),
                     ),
@@ -390,7 +424,7 @@ class _Milestones extends StatelessWidget {
                 ],
               ]);
           return PageList(children: [
-            Text(tr('mentorTicks'), style: const TextStyle(color: kMuted)),
+            Text(tr('mentorTicks'), style: TextStyle(color: kMuted)),
             group(tr('milestones3y'), 'milestone'),
             group(tr('day1Plan'), 'day1'),
           ]);
@@ -505,12 +539,12 @@ class _Achievements extends StatelessWidget {
                   leading: Container(
                     width: 44,
                     height: 44,
-                    decoration: BoxDecoration(color: a.$4 ? const Color(0xFFFEF3C7) : const Color(0xFFF1F5F9), borderRadius: BorderRadius.circular(12)),
-                    child: Icon(a.$1, color: a.$4 ? const Color(0xFFCA8A04) : const Color(0xFFCBD5E1)),
+                    decoration: BoxDecoration(color: a.$4 ? kTintAmber : kTintSlate, borderRadius: BorderRadius.circular(12)),
+                    child: Icon(a.$1, color: a.$4 ? const Color(0xFFCA8A04) : kLine),
                   ),
                   title: Text(a.$2, style: TextStyle(fontWeight: FontWeight.w700, color: a.$4 ? kInk : kMuted)),
                   subtitle: Text(a.$3),
-                  trailing: a.$4 ? const Icon(Icons.check_circle, color: Color(0xFF059669)) : const Icon(Icons.lock_outline, color: Color(0xFFCBD5E1)),
+                  trailing: a.$4 ? const Icon(Icons.check_circle, color: Color(0xFF059669)) : Icon(Icons.lock_outline, color: kLine),
                 ),
               ),
               const SizedBox(height: 8),
@@ -538,7 +572,7 @@ class _Help extends StatelessWidget {
           ];
           return PageList(children: [
             if (tiles.isEmpty) EmptyNote(tr('supportNone')) else ...tiles,
-            if (v('supportHours').isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: Text('${tr('supportHours')}: ${v('supportHours')}', style: const TextStyle(color: kMuted))),
+            if (v('supportHours').isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: Text('${tr('supportHours')}: ${v('supportHours')}', style: TextStyle(color: kMuted))),
           ]);
         },
       );
@@ -546,7 +580,7 @@ class _Help extends StatelessWidget {
   Widget _contact(IconData icon, String title, String value, VoidCallback onTap) => Padding(
         padding: const EdgeInsets.only(bottom: 8),
         child: Card(
-          child: ListTile(leading: Icon(icon, color: kOrange), title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700)), subtitle: Text(value), trailing: const Icon(Icons.chevron_right, color: kMuted), onTap: onTap),
+          child: ListTile(leading: Icon(icon, color: kOrange), title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700)), subtitle: Text(value), trailing: Icon(Icons.chevron_right, color: kMuted), onTap: onTap),
         ),
       );
 }
@@ -575,7 +609,6 @@ class _About extends StatelessWidget {
         Center(child: Image.asset('assets/logo.png', width: 96, height: 96)),
         const SizedBox(height: 12),
         Center(child: Text(tr('appName'), style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900))),
-        const Center(child: Text('GPSC Class 1–2 · Arambh Batch 2026', style: TextStyle(color: kMuted))),
         const SizedBox(height: 6),
         const Center(child: Text('Gyan | Seva | Safalta', style: TextStyle(color: kBrand, fontWeight: FontWeight.w700))),
         const SizedBox(height: 18),
@@ -583,8 +616,36 @@ class _About extends StatelessWidget {
           child: Column(children: [
             ListTile(title: Text(tr('version')), trailing: const Text(_kVersion)),
             const Divider(height: 1),
-            ListTile(title: Text(tr('serverAddress')), trailing: Text(ServerConfig.url.replaceFirst('http://', ''), style: const TextStyle(color: kMuted))),
+            StatefulBuilder(
+              builder: (ctx, setState) => ListTile(
+                title: Text(tr('serverAddress')),
+                trailing: Text(ServerConfig.url.replaceFirst('http://', ''), style: TextStyle(color: kMuted)),
+                onTap: () async {
+                  await showServerDialog(ctx);
+                  setState(() {});
+                },
+              ),
+            ),
           ]),
         ),
       ]);
+}
+
+/// Opens one of the More-tab pages from elsewhere (the side menu).
+void openMoreItem(BuildContext context, String key) {
+  void page(String title, Widget body) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => _Page(title: title, body: body)));
+  switch (key) {
+    case 'history':
+      page(tr('studyHistory'), const _History());
+    case 'saved':
+      page(tr('savedItems'), const _Saved());
+    case 'achievements':
+      page(tr('achievements'), const _Achievements());
+    case 'goals':
+      page(tr('goalChecklist'), const _Milestones());
+    case 'help':
+      page(tr('helpSupport'), const _Help());
+    case 'language':
+      const MoreScreen()._pickLanguage(context);
+  }
 }

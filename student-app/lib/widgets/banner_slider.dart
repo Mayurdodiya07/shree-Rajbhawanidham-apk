@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/config.dart';
+import '../core/cached_image.dart';
 import '../core/format.dart';
 import '../core/theme.dart';
 import 'brand.dart';
@@ -29,10 +30,23 @@ class _BannerSliderState extends State<BannerSlider> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _prefetch());
     _timer = Timer.periodic(const Duration(seconds: 5), (_) {
       if (!mounted || _count < 2 || !_controller.hasClients) return;
       _controller.animateToPage((_page + 1) % _count, duration: const Duration(milliseconds: 450), curve: Curves.easeInOut);
     });
+  }
+
+  /// Downloads every slide now (into the disk cache), so the next slide shows at once even on a slow network.
+  void _prefetch() {
+    if (!mounted) return;
+    AppImageCache.prefetch(context, widget.banners.map((b) => resolveUrl(b['image'] as String?)));
+  }
+
+  @override
+  void didUpdateWidget(BannerSlider old) {
+    super.didUpdateWidget(old);
+    if (old.banners != widget.banners) WidgetsBinding.instance.addPostFrameCallback((_) => _prefetch());
   }
 
   @override
@@ -55,7 +69,7 @@ class _BannerSliderState extends State<BannerSlider> {
     return Column(
       children: [
         SizedBox(
-          height: 204,
+          height: (MediaQuery.sizeOf(context).width * 0.5).clamp(164.0, 204.0), // smaller on small phones
           child: PageView.builder(
             controller: _controller,
             itemCount: _count,
@@ -107,7 +121,7 @@ class _BannerCard extends StatelessWidget {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            if (image.isNotEmpty) Image.network(image, fit: BoxFit.cover, errorBuilder: (_, _, _) => const SizedBox.shrink()),
+            if (image.isNotEmpty) AppImage(image, fit: BoxFit.cover, error: const SizedBox.shrink()),
             if (image.isNotEmpty)
               const DecoratedBox(
                 decoration: BoxDecoration(gradient: LinearGradient(colors: [Color(0xCC000000), Color(0x00000000)], begin: Alignment.bottomCenter, end: Alignment.topCenter)),

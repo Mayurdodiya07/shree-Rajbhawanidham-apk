@@ -62,6 +62,8 @@ const studentQuestion = (it, { shuffleOptions }) => {
   return { ...base, options: opts };
 };
 
+const SINGLE_KEYED = ['mcq', 'truefalse', 'assertion', 'statement', 'passage', 'image'];
+
 const norm = (s) => String(s ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
 
 /** Mark one answer. Returns { status: correct|wrong|skipped, marks } - wrong answers lose `negative`. */
@@ -69,6 +71,8 @@ const gradeItem = (it, value) => {
   const blank =
     value === undefined || value === null || value === '' || (Array.isArray(value) && value.every((v) => v === null || v === undefined));
   if (blank) return { status: 'skipped', marks: 0 };
+  // document tests: a question whose answer key is not entered yet waits for evaluation (no marks either way)
+  if (SINGLE_KEYED.includes(it.type || 'mcq') && (it.correctIndex === null || it.correctIndex === undefined)) return { status: 'pending', marks: 0 };
   let ok = false;
   if (it.type === 'multi') {
     const given = [...new Set((Array.isArray(value) ? value : [value]).map(Number))].sort();
@@ -109,7 +113,7 @@ const analyze = (reviews) => {
     for (const key of ['subject', 'chapter', 'topic']) {
       const ref = r[key];
       const id = ref ? String(ref._id) : 'none';
-      const row = groups[key].get(id) || { _id: ref ? ref._id : null, name: ref ? ref.name : null, total: 0, correct: 0, wrong: 0, skipped: 0, marks: 0, maxMarks: 0 };
+      const row = groups[key].get(id) || { _id: ref ? ref._id : null, name: ref ? ref.name : null, total: 0, correct: 0, wrong: 0, skipped: 0, pending: 0, marks: 0, maxMarks: 0 };
       row.total += 1;
       row[r.status] += 1;
       row.marks += r.awarded || 0;
@@ -125,4 +129,87 @@ const analyze = (reviews) => {
   return { bySubject: fin(groups.subject), byChapter: fin(groups.chapter), byTopic: fin(groups.topic) };
 };
 
-module.exports = { analyze, usableFilter, snapshotQuestion, studentQuestion, gradeItem, cleanValue, correctView, round2, shuffled };
+/** Marks a whole answer sheet against frozen items. `given` = Map(itemId -> raw value). Used by submit and re-evaluation. */
+const gradeAll = (items, given) => {
+  let correct = 0;
+  let wrong = 0;
+  let pending = 0;
+  let score = 0;
+  let max = 0;
+  const answers = [];
+  const review = items.map((it) => {
+    const value = cleanValue(it, given.get(it.q));
+    const g = gradeItem(it, value);
+    if (g.status === 'correct') correct += 1;
+    else if (g.status === 'wrong') wrong += 1;
+    else if (g.status === 'pending') pending += 1;
+    score += g.marks;
+    max += it.marks;
+    answers.push({ question: /^[0-9a-f]{24}$/i.test(it.q) ? it.q : undefined, value, selected: typeof value === 'number' ? value : undefined });
+    return { q: it.q, status: g.status, awarded: g.marks, max: it.marks, response: value, subject: it.subject, chapter: it.chapter, topic: it.topic, snapshot: it };
+  });
+  return { review, answers, correct, wrong, pending, unanswered: items.length - correct - wrong - pending, score: round2(score), maxMarks: round2(max) };
+};
+
+const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
+
+/**
+ * Answer-sheet items for an original-paper (document) test: question N refers to number N printed on the paper.
+ * Same shape as bank snapshots, so start / submit / history / reports all work unchanged.
+ */
+const documentItems = (test) => {
+  const p = test.paper || {};
+  const n = Math.max(0, Math.min(500, parseInt(p.questionCount, 10) || 0));
+  const opts = Math.max(2, Math.min(6, parseInt(p.optionCount, 10) || 4));
+  const marks = Number(p.marks) >= 0 ? Number(p.marks) : 1;
+  const negative = Number(p.negative) >= 0 ? Number(p.negative) : 0;
+  return Array.from({ length: n }, (_, i) => {
+    const a = p.answers && p.answers[i];
+    return {
+      q: `p${i + 1}`,
+      section: 0,
+      type: 'mcq',
+      marks,
+      negative,
+      question: { en: `Question ${i + 1}`, gu: `પ્રશ્ન ${i + 1}`, hi: `प्रश्न ${i + 1}` },
+      options: LETTERS.slice(0, opts).map((l) => ({ en: l, gu: l, hi: l })),
+      correctIndex: Number.isInteger(a) && a >= 0 && a < opts ? a : null,
+      correctIndexes: [],
+      answers: [],
+      pairs: [],
+      paperNo: i + 1,
+    };
+  });
+};
+
+/** What a student may see for a test right now (results and answers are gated separately) */
+const visibility = (test, now = new Date()) => {
+  const ended = !test.endsAt || test.endsAt <= now;
+  const resultVisible = test.resultMode === 'manual' ? !!test.resultsReleased : test.resultMode === 'after_end' ? ended || !!test.resultsReleased : true;
+  const answersVisible = resultVisible && (test.answerMode === 'never' ? false : test.answerMode === 'after_end' ? ended || !!test.resultsReleased : true);
+  return { ended, resultVisible, answersVisible };
+};
+
+/**
+ * Download / print rights of an original-paper test right now, on the SERVER clock. Nothing is allowed before the
+ * scheduled end time (a student who submits early still waits); a test without an end time never releases files.
+ */
+const downloadRights = (test, now = new Date()) => {
+  const r = test.release || {};
+  const isDoc = test.format === 'document';
+  const configured = isDoc && !!(r.paperDownload || r.paperPrint || r.keyDownload || r.solutionDownload);
+  const ended = !!test.endsAt && test.endsAt <= now;
+  const open = configured && ended && ['published', 'closed'].includes(test.status);
+  return {
+    configured,
+    available: open,
+    availableAt: configured && test.endsAt ? test.endsAt : null,
+    needsEndTime: configured && !test.endsAt,
+    paperDownload: open && !!r.paperDownload,
+    paperPrint: open && !!r.paperPrint,
+    keyDownload: open && !!r.keyDownload,
+    solutionDownload: open && !!r.solutionDownload,
+  };
+};
+
+module.exports = { downloadRights, gradeAll, documentItems, visibility, LETTERS, analyze, usableFilter, snapshotQuestion, studentQuestion, gradeItem, cleanValue, correctView, round2, shuffled };

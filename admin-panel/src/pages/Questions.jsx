@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { CheckCheck, EyeOff, Pencil, Plus, Send, Trash2, Upload } from 'lucide-react';
+import { CheckCheck, Dumbbell, EyeOff, Pencil, Plus, Send, Trash2, Upload } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import toast from 'react-hot-toast';
 import api, { errMsg } from '../api/client';
@@ -55,6 +55,18 @@ export default function Questions() {
 
   const fSubject = list.filters.subject || '';
   const fChapter = list.filters.chapter || '';
+  /** Daily Quiz / practice: questions of finished tests are used automatically; others only when opened here */
+  const setPractice = async (ids, practice) => {
+    try {
+      const r = await api.post('/questions/practice', { ids, practice });
+      toast.success(r.data.message);
+      list.reload();
+    } catch (e) {
+      toast.error(errMsg(e));
+    }
+  };
+  const pagePracticeIds = () => list.rows.filter((r) => SINGLE.includes(r.type || 'mcq') && (r.status || 'published') === 'published' && !r.practice).map((r) => r._id);
+
   const setStatus = async (row, status) => {
     try {
       await api.put(`/questions/${row._id}`, { status });
@@ -112,14 +124,15 @@ export default function Questions() {
         subtitle={t('syl.questionsSub')}
         actions={
           <div className="flex gap-2">
+            <button type="button" className="btn btn-outline" title={t('plus.q.practicePageHint')} disabled={!pagePracticeIds().length} onClick={() => setPractice(pagePracticeIds(), true)}><Dumbbell className="h-4 w-4" /> {t('plus.q.practicePage', { n: pagePracticeIds().length })}</button>
             <button type="button" className="btn btn-outline" onClick={() => setImporting(true)}><Upload className="h-4 w-4" /> {t('common.import')}</button>
             <button type="button" className="btn btn-primary" onClick={() => setForm(blank())}><Plus className="h-4 w-4" /> {t('syl.addQuestion')}</button>
           </div>
         }
       />
 
-      <div className="card mb-4 grid gap-2 p-3 sm:grid-cols-2 lg:grid-cols-4">
-        <input className="input lg:col-span-2" placeholder={t('common.search')} value={list.q} onChange={(e) => list.setQ(e.target.value)} />
+      <div className="card mb-4 grid grid-cols-2 gap-2 p-3 lg:grid-cols-4">
+        <input className="input col-span-2" placeholder={t('common.search')} value={list.q} onChange={(e) => list.setQ(e.target.value)} />
         <select className="input" value={fSubject} onChange={(e) => { list.setFilter('subject', e.target.value); list.setFilter('chapter', ''); list.setFilter('topic', ''); }}>
           <option value="">{t('syl.allSubjects')}</option>
           {tree.subjects.map((s) => <option key={s._id} value={s._id}>{loc(s.name, lang)}</option>)}
@@ -148,7 +161,13 @@ export default function Questions() {
           <option value="">{t('syl.allLanguages')}</option>
           {['en', 'gu', 'hi'].map((x) => <option key={x} value={x}>{t(`enums.language.${x}`)}</option>)}
         </select>
+        <select className="input" value={list.filters.practice || ''} onChange={(e) => list.setFilter('practice', e.target.value)}>
+          <option value="">{t('plus.q.practiceAll')}</option>
+          <option value="true">{t('plus.q.practiceOn')}</option>
+          <option value="false">{t('plus.q.practiceOff')}</option>
+        </select>
       </div>
+      <p className="mb-3 text-xs text-slate-500">{t('plus.q.practiceRule')}</p>
 
       {list.loading && list.rows.length === 0 ? (
         <PageLoader />
@@ -172,7 +191,11 @@ export default function Questions() {
                   </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
+                  {r.practice && <Badge tone="green">{t('plus.q.inPractice')}</Badge>}
                   <EnumBadge group="qstatus" value={r.status || 'published'} />
+                  {SINGLE.includes(r.type || 'mcq') && (
+                    <button type="button" className={cx('icon-btn', r.practice ? 'text-emerald-700' : 'hover:text-emerald-700')} title={r.practice ? t('plus.q.removePractice') : t('plus.q.addPractice')} onClick={() => setPractice([r._id], !r.practice)}><Dumbbell className="h-4 w-4" /></button>
+                  )}
                   {r.status === 'draft' && <button type="button" className="icon-btn hover:text-brand-700" title={t('syl.markReviewed')} onClick={() => setStatus(r, 'reviewed')}><CheckCheck className="h-4 w-4" /></button>}
                   {r.status !== 'published' && <button type="button" className="icon-btn hover:text-emerald-700" title={t('syl.publish')} onClick={() => setStatus(r, 'published')}><Send className="h-4 w-4" /></button>}
                   {r.status === 'published' && <button type="button" className="icon-btn" title={t('syl.unpublish')} onClick={() => setStatus(r, 'draft')}><EyeOff className="h-4 w-4" /></button>}
@@ -227,7 +250,7 @@ function QuestionForm({ initial, tree, onClose, onSaved }) {
       pyqYear: v.pyqYear ? Number(v.pyqYear) : undefined, tags: String(v.tags).split(',').map((s) => s.trim()).filter(Boolean), status: v.status, isActive: v.isActive, image: v.image || '',
       passage: v.type === 'passage' ? v.passage : undefined,
     };
-    if (!filled(v.question) || !v.question.en?.trim()) return toast.error(t('common.required', { field: t('f.question') }));
+    if (!filled(v.question)) return toast.error(t('common.required', { field: t('f.question') }));
     if (HAS_OPTIONS.includes(v.type)) {
       // drop empty options and keep the right answer pointing at the same text
       const keep = [];
