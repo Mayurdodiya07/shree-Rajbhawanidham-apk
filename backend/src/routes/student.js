@@ -5,6 +5,7 @@ const multer = require('multer');
 const { uploadDir } = require('../middleware/upload');
 const M = require('../models');
 const MILESTONES = require('../utils/milestones');
+const { visibility } = require('../utils/testEngine');
 const { ApiError, asyncHandler, parsePaging, pagedMeta } = require('../utils/helpers');
 
 /**
@@ -56,18 +57,19 @@ router.get(
     const u = req.user;
     const now = new Date();
     const [batch, notices, events, fee, attempts, milestones, openTests] = await Promise.all([
-      u.batch ? M.Batch.findById(u.batch).select('name code') : null,
+      u.batch ? M.Batch.findById(u.batch).select('name code banner examName') : null,
       M.Notice.find({ isPublished: true, publishAt: { $lte: now }, $or: [{ audience: 'all' }, { audience: 'batch', batch: u.batch }] })
         .sort('-publishAt').limit(3),
       M.Event.find(forBatch(u, { startAt: { $gte: now } })).sort('startAt').limit(3),
       M.Fee.findOne({ student: u._id }).sort('-createdAt').select('netAmount paidAmount dueAmount dueDate status'),
-      M.Attempt.find({ student: u._id }).populate('test', 'totalMarks'),
+      M.Attempt.find({ student: u._id }).populate('test', 'totalMarks resultMode resultsReleased answerMode endsAt'),
       M.StudentMilestone.find({ student: u._id, done: true }).select('key'),
       M.Test.find(forBatch(u, { status: 'published' })).select('_id'),
     ]);
 
     const doneTests = new Set(attempts.map((a) => String(a.test?._id)));
-    const percents = attempts.filter((a) => a.test?.totalMarks).map((a) => (a.score / a.test.totalMarks) * 100);
+    // scores the institute has not released yet are left out of the average
+    const percents = attempts.filter((a) => a.test?.totalMarks && visibility(a.test).resultVisible).map((a) => (a.score / a.test.totalMarks) * 100);
     const avgPercent = percents.length ? Math.round(percents.reduce((s, p) => s + p, 0) / percents.length) : 0;
     const doneKeys = new Set(milestones.map((m) => m.key));
 
@@ -139,6 +141,43 @@ router.get(
   })
 );
 
+/**
+ * "My Batch" page: the student's own batch with its banner, course details, official documents (syllabus, roadmap,
+ * exam pattern...) and how much batch content there is (tests by type, materials by type, roadmap, results).
+ * Documents of other batches are never sent.
+ */
+router.get(
+  '/batch',
+  asyncHandler(async (req, res) => {
+    const u = req.user;
+    if (!u.batch) return res.json({ success: true, data: { batch: null, documents: [], counts: {} } });
+    const [batch, documents, tests, materials, quarters, attempts] = await Promise.all([
+      M.Batch.findById(u.batch).select('name code description startDate endDate status banner examName courseDetails'),
+      M.BatchDocument.find({ batch: u.batch, isPublished: { $ne: false } }).select('kind title description section url fileName order createdAt updatedAt').sort('kind section order createdAt'),
+      M.Test.aggregate([{ $match: forBatch(u, { status: 'published' }) }, { $group: { _id: '$type', n: { $sum: 1 } } }]),
+      M.Material.aggregate([{ $match: forBatch(u, { isPublished: true }) }, { $group: { _id: '$type', n: { $sum: 1 } } }]),
+      M.Quarter.countDocuments(forBatch(u, { isPublished: true })),
+      M.Attempt.find({ student: u._id }).select('score maxMarks test').populate('test', 'resultMode resultsReleased answerMode endsAt'),
+    ]);
+    const byKey = (rows) => Object.fromEntries(rows.map((r) => [r._id, r.n]));
+    const scored = attempts.filter((a) => a.maxMarks > 0 && (!a.test || visibility(a.test).resultVisible));
+    res.json({
+      success: true,
+      data: {
+        batch,
+        documents,
+        counts: {
+          tests: byKey(tests),
+          materials: byKey(materials),
+          roadmapQuarters: quarters,
+          attempts: attempts.length,
+          avgPercent: scored.length ? Math.round(scored.reduce((n, a) => n + (Math.max(0, a.score) / a.maxMarks) * 100, 0) / scored.length) : null,
+        },
+      },
+    });
+  })
+);
+
 router.get(
   '/materials',
   asyncHandler(async (req, res) => {
@@ -181,6 +220,10 @@ router.get(
 /* ---------- Tests (see studentTests.js) ---------- */
 router.use(require('./studentTests')({ forBatch }));
 router.use(require('./studentSyllabus')({ forBatch }));
+router.use(require('./studentAi')());
+router.use(require('./studentPay'));
+router.use(require('./studentCurrentAffairs'));
+router.use(require('./studentLive'));
 
 router.post(
   '/avatar',
@@ -246,5 +289,8 @@ router.post(
 );
 
 router.use(require('./studentExtra'));
+router.use(require('./studentModules')); // attendance, assignments, receipts, notifications
+router.use(require('./studentBooks')); // physical books / material issued to me + digital material access log
+router.use(require('./studentPlus')); // doubts, calendar, notes, quiz, study timer, analytics, search, prefs
 
 module.exports = router;

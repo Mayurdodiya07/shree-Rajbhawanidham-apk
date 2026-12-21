@@ -4,7 +4,14 @@ import toast from 'react-hot-toast';
 import api, { errMsg } from '../api/client';
 import Pagination from '../components/ui/Pagination';
 import { Badge, EmptyState, PageHeader, PageLoader } from '../components/ui';
+import ExportMenu from '../components/ui/ExportMenu';
+import { fetchAll } from '../utils/exporter';
 import { fmtDateTime } from '../utils/format';
+
+const exportAudit = async (params) => {
+  const rows = await fetchAll('/reports/audit', params);
+  return { headers: ['When', 'Action', 'Entity', 'Summary', 'By'], rows: rows.map((r) => [fmtDateTime(r.createdAt), r.action, r.entity, r.summary, r.userName]) };
+};
 
 export default function AuditLog() {
   const { t } = useTranslation();
@@ -26,7 +33,7 @@ export default function AuditLog() {
 
   return (
     <div className="fade-in">
-      <PageHeader title={t('nav.audit')} subtitle={t('syl.auditSub')} />
+      <PageHeader title={t('nav.audit')} subtitle={t('syl.auditSub')} actions={<ExportMenu title={t('nav.audit')} filename="audit-log" getData={() => exportAudit({ q: q || undefined, entity: entity || undefined })} disabled={!rows || rows.length === 0} />} />
       <div className="card mb-4 grid gap-2 p-3 sm:grid-cols-3">
         <input className="input sm:col-span-2" placeholder={t('common.search')} value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} />
         <select className="input" value={entity} onChange={(e) => { setEntity(e.target.value); setPage(1); }}>

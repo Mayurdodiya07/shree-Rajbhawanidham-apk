@@ -27,9 +27,11 @@ export default function LanguageSwitcher({ variant = 'light' }) {
         )}
         aria-haspopup="listbox"
         aria-expanded={open}
+        aria-label={current.label}
+        title={current.label}
       >
         <Languages className="h-4 w-4" />
-        <span>{current.label}</span>
+        <span className="hidden sm:inline">{current.label}</span>
       </button>
       {open && (
         <ul role="listbox" className="fade-in absolute right-0 z-40 mt-2 w-40 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 shadow-lg">

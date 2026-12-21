@@ -5,6 +5,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/config.dart';
+import '../core/cached_image.dart';
 import '../core/i18n.dart';
 import '../core/theme.dart';
 
@@ -70,7 +71,7 @@ class PayAccounts extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (accounts.isEmpty) {
-      return Text(tr('pay_none'), style: const TextStyle(color: kMuted));
+      return Text(tr('pay_none'), style: TextStyle(color: kMuted));
     }
     return Column(children: [
       for (final a in accounts)
@@ -80,13 +81,13 @@ class PayAccounts extends StatelessWidget {
             padding: const EdgeInsets.all(14),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text('${a['label']}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5)),
-              if ((a['holderName'] ?? '').toString().isNotEmpty) Text('${a['holderName']}', style: const TextStyle(color: kMuted)),
+              if ((a['holderName'] ?? '').toString().isNotEmpty) Text('${a['holderName']}', style: TextStyle(color: kMuted)),
               if ((a['qrImage'] ?? '').toString().isNotEmpty) ...[
                 const SizedBox(height: 10),
                 Center(
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(12),
-                    child: Image.network(resolveUrl('${a['qrImage']}'), height: 220, fit: BoxFit.contain, errorBuilder: (_, _, _) => SizedBox(height: 60, child: Center(child: Text(tr('pay_qrNA'))))),
+                    child: AppImage(resolveUrl('${a['qrImage']}'), height: 220, fit: BoxFit.contain, error: SizedBox(height: 60, child: Center(child: Text(tr('pay_qrNA'))))),
                   ),
                 ),
               ],
@@ -111,7 +112,7 @@ class PayAccounts extends StatelessWidget {
               ],
               if ((a['instructions'] ?? '').toString().isNotEmpty) ...[
                 const SizedBox(height: 8),
-                Text('${a['instructions']}', style: const TextStyle(color: kMuted, fontSize: 12.5, height: 1.4)),
+                Text('${a['instructions']}', style: TextStyle(color: kMuted, fontSize: 12.5, height: 1.4)),
               ],
             ]),
           ),

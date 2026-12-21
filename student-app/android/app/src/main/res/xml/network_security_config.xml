@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The app talks to the institute server over plain http while it runs on a local network, and offline lectures are
+  played from a localhost-only server inside the app (video player needs cleartext for that).
+  TODO: once the backend is hosted on https, set base-config cleartextTrafficPermitted="false" and keep only the
+  127.0.0.1 / localhost domain-config.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">localhost</domain>
+    </domain-config>
+</network-security-config>

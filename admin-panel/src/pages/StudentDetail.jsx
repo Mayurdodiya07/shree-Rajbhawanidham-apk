@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, BookOpen, Mail, MapPin, Pencil, Phone, Trophy, UserRound } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import api, { errMsg } from '../api/client';
+import { useAuth } from '../context/AuthContext';
 import MilestoneTracker from '../components/MilestoneTracker';
+import StudentActivity from '../components/activity/StudentActivity';
+import { useCrumb } from '../components/layout/Breadcrumbs';
 import ResourceForm from '../components/form/ResourceForm';
 import { Avatar, Badge, Card, EmptyState, EnumBadge, PageLoader, StatCard } from '../components/ui';
 import { fmtDate, fmtMoney, loc } from '../utils/format';
@@ -25,9 +28,14 @@ export default function StudentDetail() {
   const [editing, setEditing] = useState(false);
   const [tick, setTick] = useState(0);
 
+  const { isAdmin } = useAuth(); // fee details and the activity tab are admin-only
+  const [params, setParams] = useSearchParams();
+  const tab = isAdmin && params.get('tab') === 'activity' ? 'activity' : 'overview';
   useEffect(() => {
     api.get(`/students/${id}/overview`).then((r) => setData(r.data.data)).catch((e) => setError(errMsg(e)));
   }, [id, tick]);
+
+  useCrumb(data?.student?.name); // breadcrumb: Dashboard › People › Students › <student name>
 
   if (error) return <EmptyState title={t('common.error')} description={error} />;
   if (!data) return <PageLoader />;
@@ -57,10 +65,29 @@ export default function StudentDetail() {
         </div>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-3">
+      {isAdmin && (
+        <div className="flex gap-1 border-b border-slate-200">
+          {['overview', 'activity'].map((k) => (
+            <button
+              key={k}
+              type="button"
+              onClick={() => setParams(k === 'activity' ? { tab: 'activity' } : {}, { replace: true })}
+              className={`-mb-px border-b-2 px-4 py-2 text-sm font-semibold ${tab === k ? 'border-brand-700 text-brand-700' : 'border-transparent text-slate-500 hover:text-slate-800'}`}
+            >
+              {t(`plus.act.tab_${k}`)}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {tab === 'activity' ? (
+        <StudentActivity studentId={s._id} />
+      ) : (
+      <>
+      <div className={isAdmin ? 'grid gap-4 sm:grid-cols-3' : 'grid gap-4 sm:grid-cols-2'}>
         <StatCard icon={Trophy} tone="gold" label={t('sd.avg')} value={`${stats.avgPercent}%`} />
         <StatCard icon={BookOpen} tone="blue" label={t('sd.taken')} value={stats.attempts} />
-        <StatCard icon={UserRound} tone="green" label={t('fee.collected')} value={fmtMoney(fee?.paidAmount)} hint={fee ? `${t('fee.due')}: ${fmtMoney(fee.dueAmount)}` : undefined} />
+        {isAdmin && <StatCard icon={UserRound} tone="green" label={t('fee.collected')} value={fmtMoney(fee?.paidAmount)} hint={fee ? `${t('fee.due')}: ${fmtMoney(fee.dueAmount)}` : undefined} />}
       </div>
 
       <div className="grid gap-4 lg:grid-cols-3">
@@ -80,6 +107,7 @@ export default function StudentDetail() {
           </dl>
         </Card>
 
+        {isAdmin && (
         <Card title={t('sd.fee')}>
           {fee ? (
             <>
@@ -104,6 +132,7 @@ export default function StudentDetail() {
             <p className="py-6 text-center text-sm text-slate-500">{t('sd.noRecords')}</p>
           )}
         </Card>
+        )}
 
         <Card title={t('sd.notes')} bodyClass="p-0">
           <ul className="divide-y divide-slate-100">
@@ -158,6 +187,9 @@ export default function StudentDetail() {
           </ul>
         </Card>
       </div>
+
+      </>
+      )}
 
       <ResourceForm
         open={editing}

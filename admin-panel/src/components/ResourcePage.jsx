@@ -13,6 +13,8 @@ import Pagination from './ui/Pagination';
 import { ConfirmDialog } from './ui/Modal';
 import ResourceForm from './form/ResourceForm';
 import ImportModal from './form/ImportModal';
+import ExportMenu from './ui/ExportMenu';
+import { fetchAll, tableData } from '../utils/exporter';
 import { Select, clearOptionCache, useRelationOptions } from './form/FormFields';
 
 function FilterControl({ filter, value, onChange }) {
@@ -23,7 +25,7 @@ function FilterControl({ filter, value, onChange }) {
   else if (filter.optionsGroup) options = filter.options.map((v) => ({ value: v, label: t(`enums.${filter.optionsGroup}.${v}`, v) }));
   else options = filter.options || [];
   return (
-    <div className="min-w-[150px] flex-1 sm:flex-none">
+    <div className="min-w-0 sm:min-w-[150px] sm:flex-none">
       <Select value={value ?? ''} onChange={onChange} options={options} placeholder={`${t(filter.labelKey)}: ${t('common.all')}`} />
     </div>
   );
@@ -87,11 +89,11 @@ function DateRange({ from, to, onChange }) {
     return from === a && to === b;
   });
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="col-span-2 flex flex-wrap items-center gap-2">
       <CalendarRange className="hidden h-4 w-4 text-brand-500 sm:block" />
-      <input type="date" className="input w-auto" value={from || ''} max={to || undefined} onChange={(e) => onChange(e.target.value, to)} aria-label={t('dr.from')} title={t('dr.from')} />
+      <input type="date" className="input min-w-0 flex-1 sm:w-auto sm:flex-none" value={from || ''} max={to || undefined} onChange={(e) => onChange(e.target.value, to)} aria-label={t('dr.from')} title={t('dr.from')} />
       <span className="text-xs text-slate-400">{t('dr.to')}</span>
-      <input type="date" className="input w-auto" value={to || ''} min={from || undefined} onChange={(e) => onChange(from, e.target.value)} aria-label={t('dr.to')} title={t('dr.to')} />
+      <input type="date" className="input min-w-0 flex-1 sm:w-auto sm:flex-none" value={to || ''} min={from || undefined} onChange={(e) => onChange(from, e.target.value)} aria-label={t('dr.to')} title={t('dr.to')} />
       <QuickRange value={active} onPick={(k) => onChange(...quick(k))} />
     </div>
   );
@@ -102,7 +104,7 @@ function DateRange({ from, to, onChange }) {
  */
 export default function ResourcePage({
   titleKey, subKey, endpoint, columns, fields, filters = [], canWrite = true, canDelete, rowName, rowActions, headerActions,
-  importConfig, formSize = 'md', transform, initialFilters, sort, addLabelKey, canEditRow, afterContent, hideEdit, formTitle, topContent, summaryItems, dateFilter = true,
+  importConfig, formSize = 'md', transform, initialFilters, sort, addLabelKey, canEditRow, afterContent, hideEdit, formTitle, topContent, summaryItems, dateFilter = true, exportable = true, exportName,
 }) {
   const { t, i18n } = useTranslation();
   const { isAdmin } = useAuth();
@@ -186,6 +188,18 @@ export default function ResourcePage({
     }
   };
 
+  // print / Excel of everything the current search + filters match (all pages, not just the visible one)
+  const getExport = async () => {
+    const params = {};
+    if (list.q) params.q = list.q;
+    Object.entries(list.filters).forEach(([k, v]) => {
+      if (v !== '' && v !== undefined && v !== null) params[k] = v;
+    });
+    if (sort) params.sort = sort;
+    const rows = await fetchAll(endpoint, params);
+    return tableData(columns(ctx).map((c) => ({ ...c, header: c.header ?? t(c.headerKey) })), rows);
+  };
+
   const hasActiveFilters = list.q || Object.values(list.filters).some((v) => v);
   const nameOf = (row) => (rowName ? rowName(row, i18n.language) : row.name || loc(row.title, i18n.language) || row._id);
 
@@ -197,6 +211,7 @@ export default function ResourcePage({
         actions={
           <>
             {headerActions?.(ctx)}
+            {exportable && <ExportMenu title={t(titleKey)} filename={exportName || endpoint.replace(/^\/+/, '').replace(/\W+/g, '-')} getData={getExport} disabled={list.loading || list.meta.total === 0} />}
             {importConfig && canWrite && (
               <button type="button" className="btn btn-outline" onClick={() => setImporting(true)}>
                 <FileUp className="h-4 w-4" /> <span className="hidden sm:inline">{t('common.import')}</span>
@@ -214,11 +229,11 @@ export default function ResourcePage({
       {topContent}
 
       {summaryItems && list.extra.summary && (
-        <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="mb-4 grid grid-cols-2 gap-3 xl:grid-cols-4">
           {summaryItems.map((it) => (
             <div key={it.key} className={cx('card border-l-4 p-3', TONES[it.tone || 'brand'])}>
-              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t(it.labelKey)}</p>
-              <p className="mt-0.5 text-xl font-bold text-slate-900">{it.money ? fmtMoney(list.extra.summary[it.key]) : list.extra.summary[it.key]}</p>
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 sm:text-xs">{t(it.labelKey)}</p>
+              <p className="mt-0.5 truncate text-lg font-bold text-slate-900 sm:text-xl">{it.money ? fmtMoney(list.extra.summary[it.key]) : list.extra.summary[it.key]}</p>
               {it.hintKey && <p className="text-xs text-slate-400">{t(it.hintKey)}</p>}
             </div>
           ))}
@@ -226,8 +241,8 @@ export default function ResourcePage({
       )}
 
       <Card bodyClass="p-0">
-        <div className="flex flex-col gap-2 border-b border-slate-100 p-3 sm:flex-row sm:flex-wrap sm:items-center">
-          <div className="relative min-w-[220px] flex-1">
+        <div className="grid grid-cols-2 gap-2 border-b border-slate-100 p-3 sm:flex sm:flex-wrap sm:items-center">
+          <div className="relative col-span-2 sm:min-w-[220px] sm:flex-1">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input className="input pl-9" placeholder={`${t('common.search')}…`} value={list.q} onChange={(e) => list.setQ(e.target.value)} />
           </div>
@@ -240,7 +255,7 @@ export default function ResourcePage({
           {/* Always rendered (just hidden) so applying a filter never reflows the toolbar */}
           <button
             type="button"
-            className={cx('btn btn-ghost', !hasActiveFilters && 'invisible')}
+            className={cx('btn btn-ghost col-span-2', !hasActiveFilters && 'max-sm:hidden sm:invisible')}
             onClick={list.clearFilters}
             disabled={!hasActiveFilters}
             tabIndex={hasActiveFilters ? 0 : -1}

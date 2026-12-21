@@ -1,12 +1,79 @@
 const router = require('express').Router();
 const { User, Batch, Test, Question, Material, Submission, Fee, Event, Notice, Attempt } = require('../models');
+const { liveStudentStages } = require('../utils/fees');
+const M = require('../models');
+
+const IST = 5.5 * 3600 * 1000;
+const istDay = (d = new Date()) => new Date(d.getTime() + IST).toISOString().slice(0, 10);
+const round1 = (x) => (x == null ? null : Math.round(x * 10) / 10);
+
+/**
+ * KPIs for the new modules, all read live from the database:
+ * today's attendance, upcoming exams, assignment checks waiting, enquiries (admin), batch / student performance.
+ * Teachers see only the batches they may handle (Batch.teachers empty or containing them).
+ */
+const buildModuleStats = async (user, now) => {
+  const isAdmin = user.role === 'admin';
+  const scopeIds = isAdmin ? null : (await Batch.find({ $or: [{ teachers: { $exists: false } }, { teachers: { $size: 0 } }, { teachers: user._id }] }).select('_id')).map((b) => b._id);
+  const inScope = scopeIds ? { $in: scopeIds } : { $exists: true };
+  const today = istDay(now);
+  const activeBatches = await Batch.find({ status: { $ne: 'completed' }, ...(scopeIds ? { _id: { $in: scopeIds } } : {}) }).select('_id name');
+  const batchIds = activeBatches.map((b) => b._id);
+  const assignmentIds = await M.Assignment.find({ batch: inScope }).distinct('_id');
+
+  const [sheets, activeStudents, upcomingTests, openAssignments, pendingChecks, lateChecks, enquiries, due, batchPerf, topStudents] = await Promise.all([
+    M.Attendance.find({ date: today, batch: { $in: batchIds } }).select('records batch'),
+    User.countDocuments({ role: 'student', status: 'active', batch: { $in: batchIds } }),
+    Test.countDocuments({ status: 'published', scheduledAt: { $gte: now } }),
+    M.Assignment.countDocuments({ batch: inScope, status: 'published', dueAt: { $gte: now } }),
+    M.AssignmentSubmission.countDocuments({ assignment: { $in: assignmentIds }, status: 'submitted' }),
+    M.AssignmentSubmission.countDocuments({ assignment: { $in: assignmentIds }, status: 'submitted', late: true }),
+    isAdmin ? M.Enquiry.aggregate([{ $group: { _id: '$status', n: { $sum: 1 } } }]) : [],
+    isAdmin ? M.Enquiry.countDocuments({ nextFollowUpAt: { $lte: new Date(`${today}T23:59:59+05:30`) }, status: { $nin: ['converted', 'closed', 'not_interested'] } }) : 0,
+    // average percentage of all attempts per batch (attempt score / test total marks)
+    Attempt.aggregate([
+      { $lookup: { from: 'tests', localField: 'test', foreignField: '_id', as: 't', pipeline: [{ $project: { totalMarks: 1 } }] } },
+      { $lookup: { from: 'users', localField: 'student', foreignField: '_id', as: 'u', pipeline: [{ $project: { batch: 1 } }] } },
+      { $set: { t: { $arrayElemAt: ['$t', 0] }, u: { $arrayElemAt: ['$u', 0] } } },
+      { $match: { 't.totalMarks': { $gt: 0 }, 'u.batch': scopeIds ? { $in: scopeIds } : { $ne: null } } },
+      { $group: { _id: '$u.batch', avg: { $avg: { $multiply: [{ $divide: ['$score', '$t.totalMarks'] }, 100] } }, attempts: { $sum: 1 }, students: { $addToSet: '$student' } } },
+      { $lookup: { from: 'batches', localField: '_id', foreignField: '_id', as: 'b', pipeline: [{ $project: { name: 1 } }] } },
+      { $project: { _id: 0, batch: { $arrayElemAt: ['$b.name', 0] }, batchId: '$_id', average: '$avg', attempts: 1, students: { $size: '$students' } } },
+      { $sort: { average: -1 } },
+    ]),
+    Attempt.aggregate([
+      { $lookup: { from: 'tests', localField: 'test', foreignField: '_id', as: 't', pipeline: [{ $project: { totalMarks: 1 } }] } },
+      { $lookup: { from: 'users', localField: 'student', foreignField: '_id', as: 'u', pipeline: [{ $project: { name: 1, rollNo: 1, batch: 1 } }] } },
+      { $set: { t: { $arrayElemAt: ['$t', 0] }, u: { $arrayElemAt: ['$u', 0] } } },
+      { $match: { 't.totalMarks': { $gt: 0 }, 'u._id': { $exists: true }, ...(scopeIds ? { 'u.batch': { $in: scopeIds } } : {}) } },
+      { $group: { _id: '$student', name: { $first: '$u.name' }, rollNo: { $first: '$u.rollNo' }, avg: { $avg: { $multiply: [{ $divide: ['$score', '$t.totalMarks'] }, 100] } }, attempts: { $sum: 1 } } },
+      { $sort: { avg: -1, attempts: -1 } },
+      { $limit: 5 },
+    ]),
+  ]);
+  const count = (st) => sheets.reduce((a, s) => a + s.records.filter((r) => r.status === st).length, 0);
+  const present = count('present');
+  const absent = count('absent');
+  const leave = count('leave');
+  const marked = present + absent + leave;
+  const enq = Object.fromEntries((enquiries || []).map((x) => [x._id, x.n]));
+  return {
+    attendanceToday: { date: today, batches: activeBatches.length, batchesMarked: sheets.length, activeStudents, present, absent, leave, percentage: marked ? round1((present / marked) * 100) : null },
+    exams: { upcoming: upcomingTests },
+    assignments: { open: openAssignments, pendingChecks, late: lateChecks },
+    enquiries: isAdmin ? { total: Object.values(enq).reduce((a, n) => a + n, 0), new: enq.new || 0, followUp: (enq.follow_up || 0) + (enq.contacted || 0) + (enq.interested || 0), converted: enq.converted || 0, dueToday: due } : null,
+    batchPerformance: batchPerf.map((b) => ({ ...b, average: round1(b.average) })),
+    topStudents: topStudents.map((s) => ({ _id: s._id, name: s.name, rollNo: s.rollNo, average: round1(s.avg), attempts: s.attempts })),
+  };
+};
 
 /** Latest things that happened, newest first, mixed from several collections */
-const buildRecentActivity = async () => {
+const buildRecentActivity = async (withFees) => {
   const [students, attempts, payments, notices, submissions] = await Promise.all([
     User.find({ role: 'student' }).sort('-createdAt').limit(5).select('name rollNo createdAt').lean(),
     Attempt.find().sort('-submittedAt').limit(5).populate('student', 'name rollNo').populate('test', 'title').lean(),
-    Fee.aggregate([
+    !withFees ? [] : Fee.aggregate([
+      ...liveStudentStages,
       { $unwind: '$payments' },
       { $sort: { 'payments.date': -1 } },
       { $limit: 5 },
@@ -43,6 +110,7 @@ const { ApiError, asyncHandler } = require('../utils/helpers');
 router.get(
   '/',
   asyncHandler(async (req, res) => {
+    const isAdmin = req.user.role === 'admin'; // fee figures are admin-only (role policy)
     const now = new Date();
     const sixMonthsAgo = new Date(now.getFullYear(), now.getMonth() - 5, 1);
 
@@ -59,6 +127,7 @@ router.get(
       Material.countDocuments(),
       Submission.countDocuments({ status: 'pending' }),
       Fee.aggregate([
+        ...liveStudentStages,
         { $group: { _id: null, net: { $sum: '$netAmount' }, paid: { $sum: '$paidAmount' }, due: { $sum: '$dueAmount' } } },
       ]),
       Event.find({ startAt: { $gte: now } }).sort('startAt').limit(5),
@@ -70,6 +139,7 @@ router.get(
         { $project: { _id: 0, name: { $ifNull: [{ $arrayElemAt: ['$batch.name', 0] }, 'Unassigned'] }, count: 1 } },
       ]),
       Fee.aggregate([
+        ...liveStudentStages,
         { $unwind: '$payments' },
         { $match: { 'payments.date': { $gte: sixMonthsAgo } } },
         {
@@ -81,9 +151,10 @@ router.get(
       ]),
       Notice.find({ isPublished: true }).sort('-createdAt').limit(4),
       Attempt.aggregate([{ $group: { _id: null, avg: { $avg: '$score' }, attempts: { $sum: 1 } } }]),
-      buildRecentActivity(),
+      buildRecentActivity(isAdmin),
       buildUpcoming(now),
     ]);
+    const modules = await buildModuleStats(req.user, now);
 
     // Always return 6 months, even when empty
     const months = [];
@@ -98,15 +169,16 @@ router.get(
       success: true,
       data: {
         counts: { totalStudents, activeStudents, staff, batches, tests, questions, materials, pendingEvaluations },
-        fees: { total: f.net, collected: f.paid, pending: f.due },
+        fees: isAdmin ? { total: f.net, collected: f.paid, pending: f.due } : null,
         attempts: { total: avgScore[0]?.attempts || 0, averageScore: Math.round((avgScore[0]?.avg || 0) * 10) / 10 },
         studentsByBatch: byBatch,
-        monthlyCollection: months,
+        monthlyCollection: isAdmin ? months : [],
         upcomingEvents,
         recentStudents,
         recentNotices,
         recentActivity,
         upcoming,
+        ...modules,
       },
     });
   })
@@ -125,7 +197,8 @@ router.get(
     const [events, notices, payments, newStudents, attempts, tests, submissions] = await Promise.all([
       Event.find(range('startAt')).sort('startAt'),
       Notice.find({ ...range('publishAt'), isPublished: true }).sort('publishAt'),
-      Fee.aggregate([
+      req.user.role !== 'admin' ? [] : Fee.aggregate([
+        ...liveStudentStages,
         { $unwind: '$payments' },
         { $match: { 'payments.date': { $gte: from, $lt: to } } },
         { $lookup: { from: 'users', localField: 'student', foreignField: '_id', as: 'st' } },

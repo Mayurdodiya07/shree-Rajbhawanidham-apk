@@ -33,14 +33,26 @@ const _docKinds = {
   'marksheet': 'Marksheet',
   'aadhaar': 'Aadhaar card',
   'casteCert': 'Caste certificate',
+  'birthCert': 'Birth certificate',
   'other': 'Other',
 };
+
+/// Documents every new admission must include before the form can go further (checked again by the server):
+/// the Aadhaar card, and at least ONE of leaving / caste / birth certificate.
+const _requiredDocs = ['aadhaar'];
+const _oneOfDocs = ['casteCert', 'leaving', 'birthCert'];
+/// Shown as their own upload slots too, but optional
+const _optionalDocs = ['marksheet'];
+/// every document that has its own slot (anything else is listed as "Other")
+const _slotDocs = [..._requiredDocs, ..._oneOfDocs, ..._optionalDocs];
 
 /// New admission, mirroring the paper "Pravesh Form":
 /// 1. candidate details  2. documents  3. rules & declaration  4. payment proof.
 /// No login is needed; the office approves it and sends the login ID + password.
 class RegisterScreen extends StatefulWidget {
-  const RegisterScreen({super.key});
+  const RegisterScreen({super.key, @visibleForTesting this.initialStep = 0});
+  /// screen previews only: open a later step directly (the app always starts at 0)
+  final int initialStep;
 
   @override
   State<RegisterScreen> createState() => _RegisterScreenState();
@@ -50,6 +62,11 @@ class _Doc {
   _Doc(this.kind, this.path);
   final String kind;
   final String path;
+  /// AI reading of the certificate against the chosen caste (certificates only): null = not checked yet
+  Map<String, dynamic>? ai;
+  bool checking = false;
+  /// the caste the AI check was made for (a changed caste needs a new check)
+  String? checkedFor;
 }
 
 class _RegisterScreenState extends State<RegisterScreen> {
@@ -57,7 +74,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
   final _detailsKey = GlobalKey<FormState>();
   final _payKey = GlobalKey<FormState>();
-  int _step = 0;
+  late int _step = widget.initialStep;
   bool _loading = true;
   bool _busy = false;
   String? _loadError;
@@ -69,6 +86,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
   String? _batch;
   String? _photo;
+  bool _photoMissing = false; // shows the red hint after Continue was pressed without a photo
+  bool _docsTried = false; // marks missing required documents red after Continue was pressed
   DateTime? _birth;
   String? _casteChoice; // one of _castes, or _kOtherCaste
   final _casteOther = TextEditingController();
@@ -141,24 +160,88 @@ class _RegisterScreenState extends State<RegisterScreen> {
     if (d != null) setState(() => birth ? _birth = d : _paidOn = d);
   }
 
-  Future<void> _addDoc() async {
+  /// Upload (or replace) the file of one checklist slot
+  Future<void> _uploadKind(String kind) async {
+    final existing = _docs.indexWhere((d) => d.kind == kind);
+    if (existing < 0 && _docs.length >= 6) return _snack(tr('reg_maxDocs'));
+    final path = await pickFile(context, allowPdf: true);
+    if (path == null || !mounted) return;
+    final doc = _Doc(kind, path);
+    setState(() {
+      if (existing >= 0) {
+        _docs[existing] = doc;
+      } else {
+        _docs.add(doc);
+      }
+    });
+    if (_oneOfDocs.contains(kind)) _aiCheck(doc);
+  }
+
+  /// Sends the certificate to the server, where AI reads the caste written on it and compares it with the chosen one.
+  /// Only a helper: whatever the answer, the form can go on and the office verifies by hand.
+  Future<void> _aiCheck(_Doc doc) async {
+    final caste = _casteText;
+    if (caste.isEmpty || doc.checking) return;
+    setState(() {
+      doc.checking = true;
+      doc.ai = null;
+    });
+    Map<String, dynamic> result;
+    try {
+      final res = await Api.instance.postMultipart(
+        '/public/admissions/check-document',
+        fields: {'caste': caste, 'fullName': _name.text.trim(), 'docTitle': _docKinds[doc.kind] ?? ''},
+        files: {'file': [doc.path]},
+      );
+      result = (res['data'] as Map).cast<String, dynamic>();
+    } on ApiException {
+      result = {'status': 'error'};
+    }
+    if (!mounted) return;
+    setState(() {
+      doc.checking = false;
+      doc.ai = result;
+      doc.checkedFor = caste;
+    });
+  }
+
+  /// re-check certificates whose check was made for another caste (the candidate went back and changed it)
+  void _recheckStale() {
+    for (final d in _docs) {
+      if (_oneOfDocs.contains(d.kind) && !d.checking && d.checkedFor != null && d.checkedFor != _casteText) _aiCheck(d);
+    }
+  }
+
+  Future<void> _addOther() async {
     if (_docs.length >= 6) return _snack(tr('reg_maxDocs'));
     final path = await pickFile(context, allowPdf: true);
     if (path == null || !mounted) return;
-    final kind = await showDialog<String>(
-      context: context,
-      builder: (ctx) => SimpleDialog(
-        title: Text(tr('reg_docQ')),
-        children: [for (final k in _docKinds.keys) SimpleDialogOption(onPressed: () => Navigator.pop(ctx, k), child: Text(tr('doc_$k')))],
-      ),
-    );
-    if (kind != null) setState(() => _docs.add(_Doc(kind, path)));
+    setState(() => _docs.add(_Doc('other', path)));
   }
+
+  bool get _hasOneOf => _docs.any((d) => _oneOfDocs.contains(d.kind));
+  /// translated names of what is still missing
+  List<String> get _missingDocs => [
+        for (final k in _requiredDocs)
+          if (!_docs.any((d) => d.kind == k)) tr('doc_$k'),
+        if (!_hasOneOf) tr('reg_leavingOrCaste'),
+      ];
 
   void _next() {
     if (_step == 0) {
       if (_batch == null) return _snack(tr('reg_chooseBatch'));
-      if (!_detailsKey.currentState!.validate()) return;
+      final formOk = _detailsKey.currentState!.validate();
+      if (_photo == null) {
+        setState(() => _photoMissing = true);
+        return _snack(tr('reg_photoErr'));
+      }
+      if (!formOk) return;
+      _recheckStale();
+    }
+    // documents step: Aadhaar card + (leaving certificate or caste certificate) are compulsory
+    if (_step == 1 && _missingDocs.isNotEmpty) {
+      setState(() => _docsTried = true);
+      return _snack(tr('reg_docsMissing', {'d': _missingDocs.join(', ')}));
     }
     if (_step == 2 && !_accepted) return _snack(tr('reg_acceptErr'));
     setState(() => _step++);
@@ -185,6 +268,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
           'parentPhone2': _parent2.text.trim(),
           'parentJob': _parentJob.text.trim(),
           'documentTitles': jsonEncode([for (final d in _docs) _docKinds[d.kind]]),
+          'aiCheckTokens': jsonEncode([for (final d in _docs) if (d.ai?['token'] is String && d.checkedFor == _casteText) d.ai!['token']]),
           'rulesAccepted': 'true',
           'amount': _amount.text.trim(),
           'paidOn': _paidOn.toIso8601String(),
@@ -226,20 +310,30 @@ class _RegisterScreenState extends State<RegisterScreen> {
             GestureDetector(
               onTap: () async {
                 final p = await pickFile(context);
-                if (p != null) setState(() => _photo = p);
+                if (p != null) {
+                  setState(() {
+                    _photo = p;
+                    _photoMissing = false;
+                  });
+                }
               },
               child: Container(
                 width: 84,
                 height: 104,
                 clipBehavior: Clip.antiAlias,
-                decoration: BoxDecoration(color: const Color(0xFFFFF1E6), borderRadius: BorderRadius.circular(12), border: Border.all(color: const Color(0xFFFED7AA))),
+                decoration: BoxDecoration(color: kPeachSoft, borderRadius: BorderRadius.circular(12), border: Border.all(color: kPeachStrong)),
                 child: _photo == null
-                    ? Column(mainAxisAlignment: MainAxisAlignment.center, children: [const Icon(Icons.add_a_photo_outlined, color: kOrange), const SizedBox(height: 4), Text(tr('reg_photoHint'), textAlign: TextAlign.center, style: const TextStyle(fontSize: 11, color: kMuted))])
+                    ? Column(mainAxisAlignment: MainAxisAlignment.center, children: [const Icon(Icons.add_a_photo_outlined, color: kOrange), const SizedBox(height: 4), Text(tr('reg_photoHint'), textAlign: TextAlign.center, style: TextStyle(fontSize: 11, color: kMuted))])
                     : Image.file(File(_photo!), fit: BoxFit.cover),
               ),
             ),
             const SizedBox(width: 14),
-            Expanded(child: Text(tr('reg_photoNote'), style: const TextStyle(color: kMuted, height: 1.4))),
+            Expanded(
+              child: Text(
+                _photoMissing ? tr('reg_photoErr') : tr('reg_photoNote'),
+                style: TextStyle(color: _photoMissing ? Colors.red : kMuted, height: 1.4, fontWeight: _photoMissing ? FontWeight.w700 : FontWeight.normal),
+              ),
+            ),
           ]),
           const SizedBox(height: 14),
           TextFormField(controller: _name, textCapitalization: TextCapitalization.words, decoration: _dec(tr('reg_fullName'), icon: Icons.person_outline), validator: (v) => (v ?? '').trim().length < 3 ? tr('reg_fullNameErr') : null),
@@ -259,6 +353,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
               DropdownMenuItem(value: _kOtherCaste, child: Text(tr('reg_casteOther'))),
             ],
             onChanged: (v) => setState(() => _casteChoice = v),
+            validator: (v) => v == null ? tr('reg_casteErr') : null,
           ),
           if (_casteChoice == _kOtherCaste) ...[
             const SizedBox(height: 12),
@@ -298,10 +393,88 @@ class _RegisterScreenState extends State<RegisterScreen> {
         ]),
       );
 
+  Widget _docSlot(String kind, {required bool required, bool oneOf = false}) {
+    final d = _docs.where((x) => x.kind == kind).firstOrNull;
+    // a "one of" slot is satisfied when either of the pair is uploaded
+    if (oneOf) required = !_hasOneOf;
+    final missing = d == null && required && _docsTried;
+    final card = Card(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: missing ? Colors.red : d != null ? const Color(0xFF86EFAC) : kLine, width: missing ? 1.5 : 1)),
+      child: ListTile(
+        onTap: () => _uploadKind(kind),
+        leading: Icon(d == null ? Icons.upload_file : Icons.check_circle, color: d == null ? (missing ? Colors.red : kOrange) : const Color(0xFF059669)),
+        title: Text('${tr('doc_$kind')}${required ? ' *' : ''}', style: const TextStyle(fontWeight: FontWeight.w700)),
+        subtitle: Text(
+          d != null ? d.path.split(RegExp(r'[\\/]')).last : (required ? (missing ? tr('reg_docRequired') : tr('reg_docTapUpload')) : tr('reg_docOptional')),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(color: missing ? Colors.red : null),
+        ),
+        trailing: d == null
+            ? Text(tr('reg_upload'), style: const TextStyle(color: kOrange, fontWeight: FontWeight.w800))
+            : IconButton(icon: const Icon(Icons.close), tooltip: tr('remove'), onPressed: () => setState(() => _docs.remove(d))),
+      ),
+    );
+    if (d == null || !_oneOfDocs.contains(kind) || (d.ai == null && !d.checking)) return card;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [card, _aiBadge(d), const SizedBox(height: 4)]);
+  }
+
+  /// The AI result under a certificate: green "AI-verified" when the caste on the document is the chosen samaj
+  Widget _aiBadge(_Doc d) {
+    if (d.checking) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(12, 2, 12, 6),
+        child: Row(children: [
+          const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+          const SizedBox(width: 10),
+          Expanded(child: Text(tr('ai_checking'), style: TextStyle(color: kMuted, fontSize: 13))),
+        ]),
+      );
+    }
+    final ai = d.ai!;
+    final status = '${ai['status'] ?? 'error'}';
+    const green = Color(0xFF059669);
+    final (Color color, IconData icon) = switch (status) {
+      'verified' => (green, Icons.verified_rounded),
+      'partial' => (const Color(0xFFD97706), Icons.info_rounded),
+      'mismatch' => (const Color(0xFFDC2626), Icons.error_rounded),
+      'unreadable' => (const Color(0xFFDC2626), Icons.image_not_supported_rounded),
+      _ => (kMuted, Icons.help_rounded),
+    };
+    final found = '${ai['casteFound'] ?? ''}'.trim();
+    return Container(
+      margin: const EdgeInsets.fromLTRB(4, 0, 4, 6),
+      padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
+      decoration: BoxDecoration(color: color.withValues(alpha: 0.09), borderRadius: BorderRadius.circular(10), border: Border.all(color: color.withValues(alpha: 0.45))),
+      child: Row(children: [
+        Icon(icon, color: color, size: 20),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(tr('ai_$status'), style: TextStyle(color: color, fontWeight: FontWeight.w800, fontSize: status == 'verified' ? 14 : 12.5)),
+            if (found.isNotEmpty) Text('${tr('ai_found')}: $found', style: TextStyle(color: kMuted, fontSize: 12)),
+          ]),
+        ),
+        if (status != 'verified') TextButton(onPressed: () => _aiCheck(d), child: Text(tr('ai_recheck'))),
+      ]),
+    );
+  }
+
   Widget _documents() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text(tr('reg_docsIntro'), style: const TextStyle(color: kMuted, height: 1.45)),
+        Text(tr('reg_docsIntroOneOf'), style: TextStyle(color: kMuted, height: 1.45)),
         const SizedBox(height: 12),
+        for (final k in _requiredDocs) _docSlot(k, required: true),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 8, 4, 2),
+          child: Text(tr('reg_oneOfTitle'), style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: _docsTried && !_hasOneOf ? Colors.red : kMuted)),
+        ),
+        for (final k in _oneOfDocs) _docSlot(k, required: true, oneOf: true),
+        const SizedBox(height: 8),
+        for (final k in _optionalDocs) _docSlot(k, required: false),
+        const SizedBox(height: 8),
+        // any extra files ("Other")
         for (var i = 0; i < _docs.length; i++)
+          if (!_slotDocs.contains(_docs[i].kind))
           Card(
             child: ListTile(
               leading: Icon(_docs[i].path.toLowerCase().endsWith('.pdf') ? Icons.picture_as_pdf : Icons.image_outlined, color: kOrange),
@@ -310,7 +483,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
               trailing: IconButton(icon: const Icon(Icons.close), onPressed: () => setState(() => _docs.removeAt(i))),
             ),
           ),
-        OutlinedButton.icon(onPressed: _addDoc, icon: const Icon(Icons.upload_file), label: Text(_docs.isEmpty ? tr('reg_addDoc') : tr('reg_addAnother'))),
+        OutlinedButton.icon(onPressed: _addOther, icon: const Icon(Icons.add), label: Text(tr('reg_addOtherDoc'))),
       ]);
 
   Widget _rulesStep() {
@@ -319,23 +492,23 @@ class _RegisterScreenState extends State<RegisterScreen> {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Text(tr('reg_rulesTitle'), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
       const SizedBox(height: 8),
-      if (text.isEmpty && file.isEmpty) Text(tr('reg_rulesNone'), style: const TextStyle(color: kMuted)),
+      if (text.isEmpty && file.isEmpty) Text(tr('reg_rulesNone'), style: TextStyle(color: kMuted)),
       if (text.isNotEmpty)
         Container(
           constraints: const BoxConstraints(maxHeight: 340),
           padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12), border: Border.all(color: const Color(0xFFE2E8F0))),
+          decoration: BoxDecoration(color: kSurface, borderRadius: BorderRadius.circular(12), border: Border.all(color: kLine)),
           child: SingleChildScrollView(child: Text(text, style: const TextStyle(height: 1.5))),
         ),
       if (file.isNotEmpty) ...[
         const SizedBox(height: 8),
         OutlinedButton.icon(onPressed: () => launchUrl(Uri.parse(resolveUrl(file)), mode: LaunchMode.externalApplication), icon: const Icon(Icons.description_outlined), label: Text(tr('reg_openRules'))),
       ],
-      if ((_rules['note'] ?? '').toString().isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: Text('${_rules['note']}', style: const TextStyle(color: kMuted))),
+      if ((_rules['note'] ?? '').toString().isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: Text('${_rules['note']}', style: TextStyle(color: kMuted))),
       const SizedBox(height: 14),
       Container(
         padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(color: const Color(0xFFFFF7ED), borderRadius: BorderRadius.circular(12)),
+        decoration: BoxDecoration(color: kPeachSoft, borderRadius: BorderRadius.circular(12)),
         child: Text(tr('reg_declaration'), style: const TextStyle(height: 1.45)),
       ),
       CheckboxListTile(
@@ -353,7 +526,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
     return Form(
       key: _payKey,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text(tr('reg_payIntro'), style: const TextStyle(color: kMuted, height: 1.45)),
+        Text(tr('reg_payIntro'), style: TextStyle(color: kMuted, height: 1.45)),
         const SizedBox(height: 12),
         PayAccounts(accounts: _accounts, amount: amt),
         if (_accounts.length > 1)
@@ -388,7 +561,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
           child: Container(
             height: _shot == null ? 90 : 220,
             clipBehavior: Clip.antiAlias,
-            decoration: BoxDecoration(color: const Color(0xFFFFF1E6), borderRadius: BorderRadius.circular(12), border: Border.all(color: const Color(0xFFFED7AA))),
+            decoration: BoxDecoration(color: kPeachSoft, borderRadius: BorderRadius.circular(12), border: Border.all(color: kPeachStrong)),
             child: _shot == null
                 ? Center(child: Column(mainAxisSize: MainAxisSize.min, children: [const Icon(Icons.add_photo_alternate_outlined, color: kOrange), const SizedBox(height: 4), Text(tr('attachShotStar'))]))
                 : Image.file(File(_shot!), fit: BoxFit.contain),
@@ -407,7 +580,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
           const SizedBox(height: 8),
           Text(tr('reg_formNo', {'n': _formNo ?? ''}), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: kBrand)),
           const SizedBox(height: 14),
-          Text(tr('reg_doneMsg'), textAlign: TextAlign.center, style: const TextStyle(color: kMuted, height: 1.5)),
+          Text(tr('reg_doneMsg'), textAlign: TextAlign.center, style: TextStyle(color: kMuted, height: 1.5)),
           const SizedBox(height: 24),
           FilledButton(onPressed: () => Navigator.of(context).pop(), child: Text(tr('reg_backSignin'))),
         ]),
@@ -447,9 +620,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   child: Padding(
                     padding: const EdgeInsets.all(24),
                     child: Column(mainAxisSize: MainAxisSize.min, children: [
-                      const Icon(Icons.cloud_off, size: 44, color: kMuted),
+                      Icon(Icons.cloud_off, size: 44, color: kMuted),
                       const SizedBox(height: 12),
-                      Text(_loadError!, textAlign: TextAlign.center, style: const TextStyle(color: kMuted)),
+                      Text(_loadError!, textAlign: TextAlign.center, style: TextStyle(color: kMuted)),
                       const SizedBox(height: 14),
                       OutlinedButton.icon(onPressed: _load, icon: const Icon(Icons.refresh), label: Text(tr('tryAgain'))),
                     ]),
@@ -463,7 +636,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                       for (var i = 0; i < _steps.length; i++) ...[
                         Expanded(
                           child: Column(children: [
-                            Container(height: 4, decoration: BoxDecoration(color: i <= _step ? kOrange : const Color(0xFFE2E8F0), borderRadius: BorderRadius.circular(4))),
+                            Container(height: 4, decoration: BoxDecoration(color: i <= _step ? kOrange : kLine, borderRadius: BorderRadius.circular(4))),
                             const SizedBox(height: 4),
                             Text(tr(_steps[i]), style: TextStyle(fontSize: 11.5, fontWeight: i == _step ? FontWeight.w800 : FontWeight.w500, color: i <= _step ? kBrand : kMuted)),
                           ]),
@@ -483,7 +656,12 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     child: Padding(
                       padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
                       child: Row(children: [
-                        if (_step > 0) OutlinedButton(onPressed: _busy ? null : () => setState(() => _step--), child: Text(tr('reg_back'))),
+                        if (_step > 0)
+                          OutlinedButton(
+                            style: OutlinedButton.styleFrom(minimumSize: const Size(110, kButtonHeight)),
+                            onPressed: _busy ? null : () => setState(() => _step--),
+                            child: Text(tr('reg_back')),
+                          ),
                         if (_step > 0) const SizedBox(width: 12),
                         Expanded(
                           child: FilledButton(

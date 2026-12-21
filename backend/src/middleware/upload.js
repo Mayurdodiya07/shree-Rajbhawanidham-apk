@@ -42,4 +42,25 @@ const uploadVideo = multer({
   },
 });
 
-module.exports = { upload, uploadVideo, VIDEO_EXT, uploadDir: dir };
+/**
+ * Private store for exam papers, answer keys and solutions. NOT served by express.static: files leave the server only
+ * through routes that check who is asking (staff, or a student allowed to see that test file right now).
+ */
+const privateDir = path.join(__dirname, '..', '..', 'private');
+fs.mkdirSync(privateDir, { recursive: true });
+const PRIVATE_EXT = new Set(['.pdf', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.doc', '.docx', '.ppt', '.pptx', '.txt']);
+
+const uploadPrivate = multer({
+  storage: multer.diskStorage({
+    destination: privateDir,
+    filename: (req, file, cb) => cb(null, `${Date.now()}-${crypto.randomBytes(12).toString('hex')}${path.extname(file.originalname).toLowerCase()}`),
+  }),
+  limits: { fileSize: 50 * 1024 * 1024 },
+  fileFilter: (req, file, cb) => {
+    const ext = path.extname(file.originalname).toLowerCase();
+    if (!PRIVATE_EXT.has(ext)) return cb(new Error(`File type ${ext || 'unknown'} is not allowed. Use PDF, JPG, PNG, WEBP, Word or PowerPoint.`));
+    cb(null, true);
+  },
+});
+
+module.exports = { upload, uploadVideo, uploadPrivate, VIDEO_EXT, uploadDir: dir, privateDir };

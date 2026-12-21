@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, Eye, ExternalLink, FileText, Upload, X } from 'lucide-react';
+import { BadgeCheck, Check, CircleAlert, CircleHelp, Eye, ExternalLink, FileText, Loader2, Upload, X } from 'lucide-react';
 import { useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import toast from 'react-hot-toast';
@@ -193,6 +193,75 @@ function RequestsTab() {
   );
 }
 
+const METHODS = ['upi', 'card', 'netbanking', 'wallet', 'emi'];
+
+function OnlineTab() {
+  const { t } = useTranslation();
+  const how = (r) => {
+    if (r.method === 'card') return `${r.emi ? 'EMI · ' : ''}${[r.cardNetwork, r.cardType].filter(Boolean).join(' ')}${r.cardLast4 ? ` ****${r.cardLast4}` : ''}`;
+    if (r.method === 'upi') return r.vpa || 'UPI';
+    if (r.method === 'netbanking') return r.bank || 'Netbanking';
+    if (r.method === 'wallet') return r.wallet || 'Wallet';
+    return r.method || '—';
+  };
+  return (
+    <ResourcePage
+      titleKey="pay.tabOnline" subKey="pay.onlineSub" endpoint="/gateway-payments" fields={[]} canWrite={false} hideEdit
+      rowName={(r) => r.student?.name}
+      summaryItems={[
+        { key: 'collected', labelKey: 'pay.collected', money: true, tone: 'green' },
+        { key: 'count', labelKey: 'pay.txns', tone: 'blue' },
+        { key: 'gatewayFee', labelKey: 'pay.gwFee', money: true, tone: 'amber' },
+        { key: 'net', labelKey: 'pay.netAmt', money: true, tone: 'brand' },
+        { key: 'failed', labelKey: 'pay.failedN', tone: 'red' },
+      ]}
+      filters={[
+        { name: 'status', labelKey: 'f.status', optionsGroup: 'status', options: ['paid', 'failed', 'created', 'refunded'] },
+        { name: 'method', labelKey: 'pay.howPaid', optionsGroup: 'payMethod', options: METHODS },
+        { name: 'student', labelKey: 'f.student', relation: studentRel },
+      ]}
+      afterContent={(ctx, list) => {
+        const rows = list.extra?.summary?.byMethod || [];
+        if (!rows.length) return null;
+        return (
+          <div className="mt-4 rounded-2xl border border-slate-200 bg-white p-4">
+            <p className="mb-3 text-sm font-semibold text-slate-800">{t('pay.byMethod')}</p>
+            <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-5">
+              {rows.map((m) => (
+                <div key={m.method} className="rounded-xl bg-slate-50 p-3">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t(`enums.payMethod.${m.method}`, m.method)}</p>
+                  <p className="mt-0.5 text-lg font-bold text-slate-900">{fmtMoney(m.amount)}</p>
+                  <p className="text-xs text-slate-500">{m.count} {t('pay.txns')}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      }}
+      columns={() => [
+        {
+          key: 'student', headerKey: 'f.student',
+          render: (r) => (
+            <div className="flex items-center gap-3">
+              <Avatar name={r.student?.name} />
+              <div className="min-w-0">
+                <p className="truncate font-medium text-slate-900">{r.student?.name}</p>
+                <p className="text-xs text-slate-500">{r.student?.rollNo}</p>
+              </div>
+            </div>
+          ),
+        },
+        { key: 'amount', headerKey: 'f.amount', render: (r) => <span className="font-semibold text-slate-900">{fmtMoney(r.amount)}</span> },
+        { key: 'method', headerKey: 'pay.howPaid', render: (r) => (r.method ? <div><p className="font-medium text-slate-800">{t(`enums.payMethod.${r.emi ? 'emi' : r.method}`, r.method)}</p><p className="text-xs text-slate-500">{how(r)}</p></div> : '—') },
+        { key: 'fee', headerKey: 'pay.gwFee', render: (r) => (r.status === 'paid' ? fmtMoney(r.gatewayFee) : '—') },
+        { key: 'pid', headerKey: 'pay.payId', render: (r) => <span className="font-mono text-xs text-slate-600">{r.paymentId || '—'}</span> },
+        { key: 'at', headerKey: 'pay.submittedAt', render: (r) => fmtDateTime(r.paidAt || r.createdAt) },
+        { key: 'status', headerKey: 'f.status', render: (r) => <EnumBadge value={r.status} /> },
+      ]}
+    />
+  );
+}
+
 function AccountsTab() {
   return (
     <ResourcePage
@@ -233,6 +302,64 @@ function ShotPreview({ src, label }) {
         <img src={fileUrl(src)} alt={label} className="max-h-72 w-full rounded-xl border border-slate-200 bg-slate-50 object-contain" />
       )}
     </a>
+  );
+}
+
+/** AI reading of the leaving / caste / birth certificate: a helper for the office, never a decision */
+const AI_TONE = {
+  verified: { cls: 'border-emerald-300 bg-emerald-50 text-emerald-700', Icon: BadgeCheck },
+  partial: { cls: 'border-amber-300 bg-amber-50 text-amber-700', Icon: CircleAlert },
+  mismatch: { cls: 'border-red-300 bg-red-50 text-red-700', Icon: CircleAlert },
+  unreadable: { cls: 'border-red-300 bg-red-50 text-red-700', Icon: CircleAlert },
+  pending: { cls: 'border-slate-200 bg-slate-50 text-slate-500', Icon: Loader2 },
+};
+const aiTone = (status) => AI_TONE[status] || { cls: 'border-slate-200 bg-slate-50 text-slate-500', Icon: CircleHelp };
+
+export function AiCheckBadge({ check, compact = false }) {
+  const { t } = useTranslation();
+  if (!check?.status) return compact ? <span className="text-slate-400">—</span> : null;
+  const { cls, Icon } = aiTone(check.status);
+  return (
+    <span className={cx('inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-semibold', cls)} title={check.reason || ''}>
+      <Icon className={cx('h-3.5 w-3.5', check.status === 'pending' && 'animate-spin')} /> {t(`adm.ai.${check.status}`)}
+    </span>
+  );
+}
+
+function AiCheckPanel({ check }) {
+  const { t } = useTranslation();
+  if (!check?.status) return null;
+  const { cls } = aiTone(check.status);
+  return (
+    <div className={cx('mt-4 rounded-xl border p-3 text-sm', cls)}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="font-semibold">{t('adm.ai.title')}</p>
+        <AiCheckBadge check={check} />
+      </div>
+      {check.status !== 'pending' && (
+        <dl className="mt-2 grid grid-cols-1 gap-x-4 gap-y-1 text-slate-700 sm:grid-cols-2">
+          <div><dt className="text-xs text-slate-500">{t('adm.ai.chosen')}</dt><dd>{check.caste || '—'}</dd></div>
+          <div><dt className="text-xs text-slate-500">{t('adm.ai.found')}</dt><dd className="font-medium">{check.casteFound || '—'}</dd></div>
+          {check.matchedSamaj && <div><dt className="text-xs text-slate-500">{t('adm.ai.samaj')}</dt><dd>{check.matchedSamaj}</dd></div>}
+          {check.nameFound && (
+            <div>
+              <dt className="text-xs text-slate-500">{t('adm.ai.name')}</dt>
+              <dd>{check.nameFound} {check.nameMatches === false && <span className="font-semibold text-red-600">· {t('adm.ai.nameDiffers')}</span>}</dd>
+            </div>
+          )}
+          <div className="sm:col-span-2">
+            <dt className="text-xs text-slate-500">{t('adm.ai.document')}</dt>
+            <dd>
+              {check.docUrl ? <a className="text-brand-700 hover:underline" href={fileUrl(check.docUrl)} target="_blank" rel="noreferrer">{check.docTitle}</a> : check.docTitle || '—'}
+              {check.checkedAt ? ` · ${fmtDateTime(check.checkedAt)}` : ''}
+              {check.confidence != null ? ` · ${Math.round(check.confidence * 100)}%` : ''}
+            </dd>
+          </div>
+          {check.reason && <div className="sm:col-span-2 text-xs text-slate-500">{check.reason}</div>}
+        </dl>
+      )}
+      <p className="mt-2 text-xs text-slate-500">{t('adm.ai.note')}</p>
+    </div>
   );
 }
 
@@ -287,6 +414,8 @@ function AdmissionModal({ row, onClose, onDone, onCreated }) {
             <Field label={t('adm.rules')}>{row.rulesAccepted ? `${t('common.yes')} · ${fmtDateTime(row.rulesAcceptedAt)}` : t('common.no')}</Field>
             <Field label={t('pay.submittedAt')}>{fmtDateTime(row.createdAt)}</Field>
           </div>
+
+          <AiCheckPanel check={row.aiCheck} />
 
           <h4 className="mb-2 mt-5 text-sm font-semibold text-slate-800">{t('adm.documents')}</h4>
           {(row.documents || []).length === 0 ? (
@@ -465,6 +594,7 @@ function AdmissionsTab() {
           { key: 'batch', headerKey: 'f.batch', render: (r) => r.batch?.name || '—' },
           { key: 'amount', headerKey: 'f.amount', render: (r) => <span className="font-semibold text-slate-900">{fmtMoney(r.payment?.amount)}</span> },
           { key: 'docs', headerKey: 'adm.documents', render: (r) => (r.documents || []).length },
+          { key: 'ai', headerKey: 'adm.ai.column', render: (r) => <AiCheckBadge check={r.aiCheck} compact /> },
           { key: 'at', headerKey: 'pay.submittedAt', render: (r) => fmtDateTime(r.createdAt) },
           { key: 'status', headerKey: 'f.status', render: (r) => <EnumBadge value={r.status} /> },
         ]}
@@ -491,22 +621,22 @@ export default function PaymentsPage() {
   const { search } = useLocation();
   useEffect(() => {
     const q = new URLSearchParams(search).get('tab');
-    if (['admissions', 'requests', 'accounts'].includes(q)) setTab(q);
+    if (['admissions', 'online', 'requests', 'accounts'].includes(q)) setTab(q);
   }, [search]);
-  const tabs = [['admissions', t('adm.tab')], ['requests', t('pay.tabRequests')], ['accounts', t('pay.tabAccounts')]];
+  const tabs = [['admissions', t('adm.tab')], ['online', t('pay.tabOnline')], ['requests', t('pay.tabRequests')], ['accounts', t('pay.tabAccounts')]];
   return (
     <div>
-      <div className="mb-4 inline-flex rounded-xl bg-slate-100 p-1">
+      <div className="mb-4 grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 sm:inline-flex sm:gap-0">
         {tabs.map(([k, label]) => (
           <button
             key={k} type="button" onClick={() => setTab(k)}
-            className={cx('rounded-lg px-4 py-1.5 text-sm font-semibold transition', tab === k ? 'bg-white text-brand-700 shadow-sm' : 'text-slate-600 hover:text-slate-900')}
+            className={cx('rounded-lg px-3 py-2 text-sm font-semibold leading-tight transition sm:px-4 sm:py-1.5', tab === k ? 'bg-white text-brand-700 shadow-sm' : 'text-slate-600 hover:text-slate-900')}
           >
             {label}
           </button>
         ))}
       </div>
-      {tab === 'admissions' ? <AdmissionsTab key="d" /> : tab === 'requests' ? <RequestsTab key="r" /> : <AccountsTab key="a" />}
+      {tab === 'admissions' ? <AdmissionsTab key="d" /> : tab === 'online' ? <OnlineTab key="o" /> : tab === 'requests' ? <RequestsTab key="r" /> : <AccountsTab key="a" />}
     </div>
   );
 }

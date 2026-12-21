@@ -24,7 +24,7 @@ class StudentAvatar extends StatelessWidget {
         // The file name changes on every upload, so the network image cache never shows a stale photo.
         return CircleAvatar(
           radius: radius,
-          backgroundColor: const Color(0xFFFFE4D0),
+          backgroundColor: kPeachStrong,
           backgroundImage: url.isEmpty ? null : NetworkImage(url),
           onBackgroundImageError: url.isEmpty ? null : (_, _) {},
           child: url.isEmpty

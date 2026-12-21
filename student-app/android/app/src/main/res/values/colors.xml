@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- edge colour of the opening poster (assets/splash.png), so the launch screen blends into it -->
+    <color name="splash_red">#A00202</color>
+</resources>

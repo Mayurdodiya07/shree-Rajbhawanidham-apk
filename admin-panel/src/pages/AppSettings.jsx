@@ -5,7 +5,7 @@ import api, { errMsg } from '../api/client';
 import { Spinner } from '../components/ui';
 import { toDateInput } from '../utils/format';
 
-const EMPTY = { examName: '', examDate: '', supportPhone: '', supportWhatsapp: '', supportEmail: '', supportHours: '', privacy: '', terms: '', quotes: '' };
+const EMPTY = { examName: '', examDate: '', supportPhone: '', supportWhatsapp: '', supportEmail: '', supportHours: '', gstin: '', receiptAddress: '', socialTelegram: '', socialWhatsapp: '', socialYoutube: '', socialInstagram: '', socialWebsite: '', shareText: '', privacy: '', terms: '', quotes: '' };
 
 function Section({ title, hint, children }) {
   return (
@@ -87,6 +87,31 @@ export default function AppSettingsPage() {
         </div>
       </Section>
 
+      <Section title={t('set.receipt')} hint={t('set.receiptHint')}>
+        <div>
+          <label className="label">GSTIN</label>
+          <input className="input uppercase" value={form.gstin} onChange={set('gstin')} maxLength={15} placeholder="24ABCDE1234F1Z5" />
+        </div>
+        <div>
+          <label className="label">{t('set.receiptAddress')}</label>
+          <input className="input" value={form.receiptAddress} onChange={set('receiptAddress')} placeholder="Gandhinagar, Gujarat" />
+        </div>
+      </Section>
+
+      <Section title={t('set.social')} hint={t('set.socialHint')}>
+        {[['socialTelegram', 'set.socialTelegram'], ['socialWhatsapp', 'set.socialWhatsapp'], ['socialYoutube', 'set.socialYoutube'], ['socialInstagram', 'set.socialInstagram'], ['socialWebsite', 'set.socialWebsite']].map(([k, label]) => (
+          <div key={k}>
+            <label className="label">{t(label)}</label>
+            <input className="input" value={form[k]} onChange={set(k)} placeholder="https://…" />
+          </div>
+        ))}
+        <div className="sm:col-span-2">
+          <label className="label">{t('set.shareText')}</label>
+          <textarea className="input" rows={3} value={form.shareText} onChange={set('shareText')} />
+          <p className="mt-1 text-xs text-slate-500">{t('set.shareTextHint')}</p>
+        </div>
+      </Section>
+
       <Section title={t('set.quotes')} hint={t('set.quotesHint')}>
         <div className="sm:col-span-2">
           <textarea className="input" rows={5} value={form.quotes} onChange={set('quotes')} />
@@ -104,7 +129,8 @@ export default function AppSettingsPage() {
         </div>
       </Section>
 
-      <div className="flex justify-end">
+      {/* stays at the bottom of the screen while scrolling; right padding keeps Save clear of the floating AI button */}
+      <div className="sticky bottom-0 z-30 -mx-4 flex items-center justify-end gap-3 border-t border-orange-100 bg-white/95 px-4 py-3 pr-24 backdrop-blur sm:-mx-6 sm:px-6 sm:pr-28">
         <button type="submit" className="btn btn-primary" disabled={saving}>
           {saving && <Spinner className="h-4 w-4" />} {t('common.save')}
         </button>

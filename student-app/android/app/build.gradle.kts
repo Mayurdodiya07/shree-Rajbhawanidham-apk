@@ -6,10 +6,12 @@ plugins {
 
 android {
     namespace = "com.rajbhavani.rajbhavani_student"
-    compileSdk = flutter.compileSdkVersion
+    compileSdk = 37 // flutter_local_notifications and androidx.core 1.19 need 37; minSdk (oldest supported phone) is unchanged
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
+        // needed by flutter_local_notifications (scheduled study / revision / event reminders)
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -46,4 +48,8 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
 }

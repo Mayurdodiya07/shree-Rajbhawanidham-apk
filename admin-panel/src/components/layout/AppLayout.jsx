@@ -14,7 +14,9 @@ import { ConfirmDialog } from '../ui/Modal';
 import LanguageSwitcher from './LanguageSwitcher';
 import GlobalSearch from './GlobalSearch';
 import NotificationBell from './NotificationBell';
+import AiAssistant from './AiAssistant';
 import { NAV } from './nav';
+import Breadcrumbs, { CrumbProvider } from './Breadcrumbs';
 import { cx, fmtDate, fmtMoney, loc } from '../../utils/format';
 
 
@@ -68,11 +70,11 @@ function LogoutButton({ collapsed, onClick }) {
 
 function SidebarNav({ collapsed, onNavigate }) {
   const { t } = useTranslation();
-  const { isAdmin } = useAuth();
+  const { isAdmin, user } = useAuth();
   return (
     <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
       {NAV.map((section) => {
-        const items = section.items.filter((i) => !i.adminOnly || isAdmin);
+        const items = section.items.filter((i) => (!i.adminOnly || isAdmin) && (!i.perm || isAdmin || user?.[i.perm]));
         if (!items.length) return null;
         return (
           <div key={section.group}>
@@ -112,17 +114,31 @@ function SidebarNav({ collapsed, onNavigate }) {
 
 const isoDay = (y, m, d) => `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 
-function DayRow({ icon: Icon, tone, children }) {
-  return (
-    <li className="flex items-start gap-2 text-xs text-slate-600">
+/** One line of the day summary; with `to` it opens that page (and closes the calendar) */
+function DayRow({ icon: Icon, tone, children, to, onOpen }) {
+  const inner = (
+    <>
       <Icon className={cx('mt-0.5 h-3.5 w-3.5 shrink-0', tone)} />
-      <span className="min-w-0 break-words">{children}</span>
+      <span className="min-w-0 flex-1 break-words">{children}</span>
+      {to && <ChevronRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-300 group-hover:text-brand-500" />}
+    </>
+  );
+  return (
+    <li>
+      {to ? (
+        <Link to={to} onClick={onOpen} className="group -mx-1.5 flex items-start gap-2 rounded-md px-1.5 py-0.5 text-xs text-slate-600 transition hover:bg-orange-50 hover:text-brand-700">
+          {inner}
+        </Link>
+      ) : (
+        <div className="flex items-start gap-2 text-xs text-slate-600">{inner}</div>
+      )}
     </li>
   );
 }
 
-function DaySummary({ iso, onClose }) {
+function DaySummary({ iso, onClose, onOpen }) {
   const { t, i18n } = useTranslation();
+  const { isAdmin } = useAuth();
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
 
@@ -150,20 +166,23 @@ function DaySummary({ iso, onClose }) {
       {data && total === 0 && <p className="py-2 text-center text-xs text-slate-500">{t('cal.nothing')}</p>}
       {data && total > 0 && (
         <ul className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
-          {data.events.map((e) => <DayRow key={e._id} icon={CalendarDays} tone="text-sky-500">{loc(e.title, lang)} · {new Date(e.startAt).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}</DayRow>)}
-          {data.notices.map((n) => <DayRow key={n._id} icon={Megaphone} tone="text-amber-500">{loc(n.title, lang)}</DayRow>)}
-          {data.tests.map((x) => <DayRow key={x._id} icon={ClipboardList} tone="text-rose-500">{loc(x.title, lang)}</DayRow>)}
-          {data.payments.length > 0 && <DayRow icon={Wallet} tone="text-emerald-600">{t('cal.fees', { count: data.payments.length })}: <b>{fmtMoney(data.collected)}</b></DayRow>}
-          {data.newStudents.map((x) => <DayRow key={x._id} icon={GraduationCap} tone="text-brand-500">{t('cal.joined')}: {x.name}</DayRow>)}
-          {data.attempts.length > 0 && <DayRow icon={ClipboardList} tone="text-violet-500">{t('cal.attempts', { count: data.attempts.length })}</DayRow>}
-          {data.submissions.length > 0 && <DayRow icon={PenLine} tone="text-slate-500">{t('cal.submissions', { count: data.submissions.length })}</DayRow>}
+          {data.events.map((e) => <DayRow key={e._id} icon={CalendarDays} tone="text-sky-500" to="/events" onOpen={onOpen}>{loc(e.title, lang)} · {new Date(e.startAt).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}</DayRow>)}
+          {data.notices.map((n) => <DayRow key={n._id} icon={Megaphone} tone="text-amber-500" to="/notices" onOpen={onOpen}>{loc(n.title, lang)}</DayRow>)}
+          {data.tests.map((x) => <DayRow key={x._id} icon={ClipboardList} tone="text-rose-500" to={`/tests/${x._id}/results`} onOpen={onOpen}>{loc(x.title, lang)}</DayRow>)}
+          {data.payments.length > 0 && <DayRow icon={Wallet} tone="text-emerald-600" to={isAdmin ? `/receipts?date=${iso}` : undefined} onOpen={onOpen}>{t('cal.fees', { count: data.payments.length })}: <b>{fmtMoney(data.collected)}</b></DayRow>}
+          {data.newStudents.map((x) => <DayRow key={x._id} icon={GraduationCap} tone="text-brand-500" to={`/students/${x._id}`} onOpen={onOpen}>{t('cal.joined')}: {x.name}</DayRow>)}
+          {data.attempts.length > 0 && (() => {
+            const ids = [...new Set(data.attempts.map((a) => a.test?._id).filter(Boolean))];
+            return <DayRow icon={ClipboardList} tone="text-violet-500" to={ids.length === 1 ? `/tests/${ids[0]}/results` : '/tests'} onOpen={onOpen}>{t('cal.attempts', { count: data.attempts.length })}</DayRow>;
+          })()}
+          {data.submissions.length > 0 && <DayRow icon={PenLine} tone="text-slate-500" to="/evaluations" onOpen={onOpen}>{t('cal.submissions', { count: data.submissions.length })}</DayRow>}
         </ul>
       )}
     </div>
   );
 }
 
-function MiniCalendar({ today }) {
+function MiniCalendar({ today, onClose }) {
   const [view, setView] = useState(() => new Date(today.getFullYear(), today.getMonth(), 1));
   const [selected, setSelected] = useState(() => isoDay(today.getFullYear(), today.getMonth(), today.getDate()));
   const y = view.getFullYear();
@@ -201,7 +220,7 @@ function MiniCalendar({ today }) {
           )
         )}
       </div>
-      {selected && <DaySummary iso={selected} onClose={() => setSelected('')} />}
+      {selected && <DaySummary iso={selected} onClose={() => setSelected('')} onOpen={onClose} />}
     </div>
   );
 }
@@ -230,7 +249,7 @@ function DateTimePill() {
         <span className="h-5 w-px bg-orange-200" />
         <span className="flex items-center gap-2"><Clock className="h-4 w-4 text-brand-500" />{time}</span>
       </div>
-      {open && <MiniCalendar today={now} />}
+      {open && <MiniCalendar today={now} onClose={() => setOpen(false)} />}
     </div>
   );
 }
@@ -328,7 +347,7 @@ export default function AppLayout() {
 
       {/* Mobile drawer */}
       {mobileOpen && (
-        <div className="fixed inset-0 z-40 lg:hidden">
+        <div className="fixed inset-0 z-[45] lg:hidden">
           <div className="fade-in absolute inset-0 bg-slate-900/50" onClick={() => setMobileOpen(false)} />
           <aside className="fade-in absolute inset-y-0 left-0 flex w-72 max-w-[85vw] flex-col bg-gradient-to-b from-brand-700 to-brand-800 shadow-2xl">
             <div className="relative">
@@ -350,7 +369,7 @@ export default function AppLayout() {
       )}
 
       <div className={cx('transition-[padding] duration-200', collapsed ? 'lg:pl-[72px]' : 'lg:pl-72')}>
-        <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-3 border-b border-orange-100 bg-white/90 px-4 backdrop-blur sm:px-6">
+        <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-2 border-b border-orange-100 bg-white/90 px-3 backdrop-blur sm:gap-3 sm:px-6">
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -362,17 +381,22 @@ export default function AppLayout() {
             </button>
             <p className="hidden whitespace-nowrap text-[28px] font-bold text-brand-900 2xl:block">{t('app.name')}</p>
           </div>
-          <div className="flex min-w-0 flex-1 justify-center px-2"><GlobalSearch /></div>
-          <div className="flex items-center gap-2">
+          <div className="flex min-w-0 flex-1 justify-center sm:px-2"><GlobalSearch /></div>
+          <div className="flex shrink-0 items-center gap-1 sm:gap-2">
             <DateTimePill />
+            <AiAssistant />
             <NotificationBell />
             <LanguageSwitcher />
             <UserMenu onLogout={() => setConfirmLogout(true)} />
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-[1400px] px-4 py-6 sm:px-6">
-          <Outlet />
+        {/* bottom padding: the last content on any page can scroll above the floating AI assistant button */}
+        <main className="mx-auto w-full max-w-[1400px] px-3 pb-28 pt-4 sm:px-6 sm:pt-6">
+          <CrumbProvider>
+            <Breadcrumbs />
+            <Outlet />
+          </CrumbProvider>
         </main>
       </div>
 

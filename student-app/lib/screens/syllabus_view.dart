@@ -2,11 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/api.dart';
+import '../core/cached_image.dart';
 import '../core/config.dart';
 import '../core/format.dart';
 import '../core/i18n.dart';
 import '../core/theme.dart';
 import '../widgets/async_view.dart';
+import 'ai_tutor_screen.dart';
 import 'study_screen.dart' show openMaterial;
 
 /// The published syllabus: subject > chapter > topic > subtopic, with topic completion, material, notes and video.
@@ -62,7 +64,7 @@ class _SyllabusViewState extends State<SyllabusView> {
                       return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                         Text('${tr('chaptersCount', {'n': '${chapters.length}'})} · ${tr('topicsDone', {'a': '$done', 'b': '$total'})}', style: const TextStyle(fontSize: 12.5)),
                         const SizedBox(height: 6),
-                        ClipRRect(borderRadius: BorderRadius.circular(4), child: LinearProgressIndicator(value: total == 0 ? 0 : done / total, minHeight: 5, color: kOrange, backgroundColor: const Color(0xFFFFE4D0))),
+                        ClipRRect(borderRadius: BorderRadius.circular(4), child: LinearProgressIndicator(value: total == 0 ? 0 : done / total, minHeight: 5, color: kOrange, backgroundColor: kPeachStrong)),
                       ]);
                     }),
                     childrenPadding: const EdgeInsets.fromLTRB(8, 0, 8, 10),
@@ -104,8 +106,8 @@ class _SubjectIcon extends StatelessWidget {
         width: 46,
         height: 46,
         child: img.isEmpty
-            ? Container(color: const Color(0xFFFFEDD9), child: const Icon(Icons.menu_book_rounded, color: kBrand))
-            : Image.network(resolveUrl(img), fit: BoxFit.cover, errorBuilder: (_, _, _) => Container(color: const Color(0xFFFFEDD9), child: const Icon(Icons.menu_book_rounded, color: kBrand))),
+            ? Container(color: kPeachSoft, child: const Icon(Icons.menu_book_rounded, color: kBrand))
+            : AppImage(resolveUrl(img), fit: BoxFit.cover, error: Container(color: kPeachSoft, child: const Icon(Icons.menu_book_rounded, color: kBrand))),
       ),
     );
   }
@@ -129,7 +131,6 @@ class _TopicTile extends StatelessWidget {
     final minutes = (topic['estimatedMinutes'] as num?)?.toInt() ?? 0;
     final questions = (topic['questions'] as num?)?.toInt() ?? 0;
     final accuracy = topic['accuracy'] as num?;
-    final hasMore = children.isNotEmpty || materials.isNotEmpty || notes.isNotEmpty || desc.isNotEmpty || video.isNotEmpty;
 
     final header = Row(children: [
       Checkbox(value: topic['done'] == true, activeColor: kOrange, visualDensity: VisualDensity.compact, onChanged: (_) => onToggle(topic)),
@@ -138,16 +139,15 @@ class _TopicTile extends StatelessWidget {
           Text(loc(topic['name']), style: TextStyle(fontWeight: FontWeight.w700, color: kInk, decoration: topic['done'] == true ? TextDecoration.lineThrough : null)),
           const SizedBox(height: 2),
           Wrap(spacing: 10, children: [
-            Text(_diff(topic['difficulty'] as String?), style: const TextStyle(fontSize: 11.5, color: kMuted)),
-            if (minutes > 0) Text(tr('minutes', {'n': '$minutes'}), style: const TextStyle(fontSize: 11.5, color: kMuted)),
-            if (questions > 0) Text(tr('practiceQs', {'n': '$questions'}), style: const TextStyle(fontSize: 11.5, color: kMuted)),
+            Text(_diff(topic['difficulty'] as String?), style: TextStyle(fontSize: 11.5, color: kMuted)),
+            if (minutes > 0) Text(tr('minutes', {'n': '$minutes'}), style: TextStyle(fontSize: 11.5, color: kMuted)),
+            if (questions > 0) Text(tr('practiceQs', {'n': '$questions'}), style: TextStyle(fontSize: 11.5, color: kMuted)),
             if (accuracy != null) Text(tr('accuracyN', {'n': '${accuracy.round()}'}), style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: accuracy >= 60 ? const Color(0xFF059669) : const Color(0xFFD97706))),
           ]),
         ]),
       ),
     ]);
 
-    if (!hasMore) return Padding(padding: EdgeInsets.only(left: depth * 12.0, right: 6), child: header);
     return Theme(
       data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
       child: Padding(
@@ -158,7 +158,15 @@ class _TopicTile extends StatelessWidget {
           childrenPadding: const EdgeInsets.fromLTRB(12, 0, 6, 8),
           expandedCrossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (desc.isNotEmpty) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(desc, style: const TextStyle(color: kMuted, height: 1.4))),
+            if (desc.isNotEmpty) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(desc, style: TextStyle(color: kMuted, height: 1.4))),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => AiTutorScreen(topicId: '${topic['_id']}', topicName: loc(topic['name'])))),
+                icon: const Icon(Icons.auto_awesome, size: 18, color: Color(0xFFB45309)),
+                label: Text(tr('aiAskTopic'), style: const TextStyle(color: Color(0xFFB45309), fontWeight: FontWeight.w700)),
+              ),
+            ),
             if (video.isNotEmpty)
               Align(
                 alignment: Alignment.centerLeft,
@@ -182,9 +190,9 @@ class _TopicTile extends StatelessWidget {
                 width: double.infinity,
                 margin: const EdgeInsets.only(top: 6),
                 padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(color: const Color(0xFFFFF7ED), borderRadius: BorderRadius.circular(10)),
+                decoration: BoxDecoration(color: kPeachSoft, borderRadius: BorderRadius.circular(10)),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(tr('refNotes'), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: kMuted)),
+                  Text(tr('refNotes'), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: kMuted)),
                   const SizedBox(height: 4),
                   Text(notes, style: const TextStyle(height: 1.4)),
                 ]),

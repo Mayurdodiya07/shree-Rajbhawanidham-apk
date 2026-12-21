@@ -44,7 +44,8 @@ router.get(
 
     // Fee records are found through the student (name / roll no / phone) and shown as the student's fee
     const feeStudentIds = students.map((s) => s._id);
-    const fees = feeStudentIds.length
+    // fee records are admin-only (role policy)
+    const fees = feeStudentIds.length && req.user.role === 'admin'
       ? await lim(M.Fee.find({ student: { $in: feeStudentIds } }).select('student status dueAmount').populate('student', 'name rollNo'))
       : [];
 

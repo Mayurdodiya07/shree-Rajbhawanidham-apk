@@ -11,7 +11,7 @@ import { cx, loc } from '../../utils/format';
 export default function GlobalSearch() {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
-  const { isAdmin } = useAuth();
+  const { isAdmin, user } = useAuth();
   const [q, setQ] = useState('');
   const [groups, setGroups] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -29,7 +29,7 @@ export default function GlobalSearch() {
     const items = [];
     NAV.forEach((section) =>
       section.items
-        .filter((i) => !i.adminOnly || isAdmin)
+        .filter((i) => (!i.adminOnly || isAdmin) && (!i.perm || isAdmin || user?.[i.perm]))
         .forEach((i) => {
           const names = langs.map((lng) => i18n.t(`nav.${i.key}`, { lng }));
           if (names.some((n) => String(n).toLowerCase().includes(term))) {
@@ -122,7 +122,7 @@ export default function GlobalSearch() {
         onFocus={() => setOpen(true)}
         onKeyDown={onKeyDown}
         placeholder={t('gs.placeholder')}
-        className="input rounded-full border-orange-200 bg-white pl-9 pr-16 shadow-sm"
+        className="input rounded-full border-orange-200 bg-white pl-9 pr-9 shadow-sm sm:pr-16"
         aria-label={t('gs.placeholder')}
         autoComplete="off"
       />
@@ -147,7 +147,7 @@ export default function GlobalSearch() {
       </span>
 
       {open && term.length >= 2 && (
-        <div className="fade-in absolute left-0 right-0 top-full z-40 mt-2 max-h-[70vh] overflow-y-auto rounded-xl border border-orange-100 bg-white py-1 shadow-xl">
+        <div className="fade-in fixed inset-x-3 top-16 z-40 max-h-[70vh] sm:absolute sm:inset-x-0 sm:top-full sm:mt-2 overflow-y-auto rounded-xl border border-orange-100 bg-white py-1 shadow-xl">
           {!loading && allGroups.length === 0 && <p className="px-4 py-6 text-center text-sm text-slate-500">{t('gs.none', { q: term })}</p>}
           {allGroups.map((g) => (
             <div key={g.type}>

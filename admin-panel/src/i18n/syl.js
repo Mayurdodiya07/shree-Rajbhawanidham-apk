@@ -1,6 +1,6 @@
 /** Strings for the dynamic syllabus / roadmap planner / question bank / test builder / reports. Merged into en, gu and hi. */
 const en = {
-  nav: { syllabus: 'Syllabus', reports: 'Reports', audit: 'Audit Log' },
+  nav: { syllabus: 'Syllabus', reports: 'Reports', audit: 'Audit Log', ai: 'AI Tutor' },
   enums: {
     qtype: { mcq: 'Single correct MCQ', multi: 'Multiple correct MCQ', truefalse: 'True / False', match: 'Match the following', fill: 'Fill in the blanks', assertion: 'Assertion & Reason', statement: 'Statement based', passage: 'Passage based', image: 'Image based', descriptive: 'Descriptive', essay: 'Essay' },
     qstatus: { draft: 'Draft', reviewed: 'Reviewed', published: 'Published' },
@@ -18,7 +18,7 @@ const en = {
     allTypes: 'All types', allDifficulty: 'All difficulty', allStatus: 'All status', allLanguages: 'All / any language',
     publish: 'Publish', unpublish: 'Move to draft', enable: 'Enable', disable: 'Disable', move: 'Move', copy: 'Copy', publishedOk: 'Published', draftedOk: 'Moved to draft',
     unassigned: 'Subjects without a syllabus', noSubjectsInSyllabus: 'No subjects in this syllabus yet.', noSyllabusYet: 'No syllabus yet', startHint: 'Click “Add subject”, then add chapters and topics under it.',
-    noChapters: 'No chapters yet', noTopics: 'No topics yet',
+    expandAll: 'Expand all', collapseAll: 'Collapse all', noChapters: 'No chapters yet', noTopics: 'No topics yet',
     chaptersN: '{{count}} chapters', topicsN: '{{count}} topics', subtopicsN: '{{count}} subtopics', inRoadmap: 'in roadmap ×{{count}}',
     confirmBulkDelete: 'Delete {{count}} selected topic(s) and everything under them? Topics used by questions or the roadmap cannot be deleted.',
     moveHint: 'Choose where the selected topics should go. Their subtopics move along.', placeUnder: 'Place under topic', topLevel: 'Top level of the chapter',
@@ -52,11 +52,28 @@ const en = {
     pickStudentHint: 'Open a student from the Batch tab', pickTestHint: 'Open a test from the Batch tab', weakTopics: 'Weak topics', subjectWise: 'Subject-wise performance', chapterWise: 'Chapter-wise performance', topicWise: 'Topic-wise performance',
     accuracy: 'Accuracy', unlinked: 'Not linked to a topic', weak: 'Weak', hardestQuestions: 'Hardest questions', testAnalysisHint: 'Built from the frozen question snapshots of every attempt.',
     auditSub: 'Important admin actions: who changed what and when.',
+    ai_sub: 'Free AI tutor for students, connected to your syllabus, study material and roadmap. Start with a small pilot group.',
+    ai_tab_overview: 'Settings & usage', ai_tab_students: 'Pilot students', ai_tab_usage: 'Request log', ai_tab_try: 'Try & draft questions',
+    ai_freeOnly: 'Free tier only', ai_freeOnlyText: 'Uses Google Gemini through a Google AI Studio key from a project without billing. Nothing switches to a paid model automatically. When the free quota ends, students see a friendly message and can retry later.',
+    ai_settings: 'AI settings', ai_on: 'AI tutor is ON', ai_off: 'AI tutor is OFF (nobody can use it)', ai_keyOk: 'API key found on server', ai_keyMissing: 'API key missing on server (GEMINI_API_KEY)',
+    ai_mode: 'Who can use it', ai_mode_pilot: 'Pilot: only students I switch on', ai_mode_all: 'All students', ai_provider: 'Provider', ai_model: 'Model name', ai_modelHint: 'Use a free-tier model listed in Google AI Studio',
+    ai_models: 'Free models (priority order, one per line)', ai_modelsHint: 'Tried from the top. When a model runs out of free quota, is busy or retired, the next one is used automatically and the first is retried later. Only models in this list are ever used; keep to free-tier models.', ai_resting: 'Resting until',
+    ai_dailyLimit: 'Questions per day', ai_monthlyLimit: 'Questions per month', ai_perStudent: 'Per student (can be overridden below)', ai_globalLimit: 'Daily cap, all students together', ai_globalHint: 'Keeps you inside the free quota. 0 = no cap',
+    ai_perMinute: 'Requests per minute, all students', ai_maxTokens: 'Max answer length (tokens)', ai_history: 'Earlier messages sent as context',
+    ai_today: 'Requests today', ai_students: '{{count}} students', ai_month: 'Requests this month', ai_tokens: 'tokens', ai_errors: 'Errors this month', ai_cost: 'Estimated cost (month)', ai_costHint: 'Free tier · {{count}} pilot students',
+    ai_last14: 'Last 14 days', ai_topStudents: 'Most active students (month)', ai_pilotHint: 'Switch AI on for a small group first. Personal limits are optional; empty means the default limit.',
+    ai_onlyOn: 'Only AI-enabled', ai_enableSel: 'Enable for {{count}} selected', ai_disableSel: 'Disable selected', ai_todayShort: 'Today', ai_monthShort: 'Month',
+    ai_onlyErrors: 'Only failed requests', ai_when: 'When', ai_who: 'Who', ai_kind: 'Type', ai_modelShort: 'Model',
+    ai_tryTitle: 'Try the AI tutor', ai_askPlaceholder: 'Ask something as a student would…', ai_ask: 'Ask', ai_generatedLabel: 'AI-generated answer (not official material)', ai_officialLabel: 'Institute material used as context',
+    ai_draftTitle: 'Draft questions with AI', ai_draftHint: 'Creates DRAFT questions in the Question Bank. A teacher must review and publish them; they never reach students automatically.', ai_generateDrafts: 'Create draft questions', ai_draftsDone: '{{count}} draft questions created. Review them in', ai_noTopic: 'No specific topic',
+    ai_assistant: 'AI Assistant', ai_assistantSub: 'Knows this project · answers anything', ai_assistantHello: 'Ask how to do something in the admin panel, about your institute numbers, or any general question.',
+    ai_assistantPh: 'Type your question…  (Enter to send)', ai_assistantNote: 'AI-generated. It can only talk; it cannot change data. Check important facts.', ai_newChat: 'New chat', ai_retry: 'Try again', ai_thinking: 'Thinking…',
+    ai_idea1: 'How do I approve a new admission?', ai_idea2: 'How many payments are pending?', ai_idea3: 'How do I create a blueprint test?', ai_idea4: "Write a notice for tomorrow's test",
   },
 };
 
 const gu = {
-  nav: { syllabus: 'અભ્યાસક્રમ', reports: 'રિપોર્ટ્સ', audit: 'ઓડિટ લોગ' },
+  nav: { syllabus: 'અભ્યાસક્રમ', reports: 'રિપોર્ટ્સ', audit: 'ઓડિટ લોગ', ai: 'AI ટ્યુટર' },
   enums: {
     qtype: { mcq: 'એક સાચો વિકલ્પ', multi: 'એકથી વધુ સાચા વિકલ્પ', truefalse: 'સાચું / ખોટું', match: 'જોડકાં જોડો', fill: 'ખાલી જગ્યા પૂરો', assertion: 'કથન અને કારણ', statement: 'વિધાન આધારિત', passage: 'ગદ્યાંશ આધારિત', image: 'ચિત્ર આધારિત', descriptive: 'વર્ણનાત્મક', essay: 'નિબંધ' },
     qstatus: { draft: 'ડ્રાફ્ટ', reviewed: 'ચકાસાયેલ', published: 'પ્રકાશિત' },
@@ -66,6 +83,9 @@ const gu = {
     syllabus: 'અભ્યાસક્રમ', subject: 'વિષય', chapter: 'પ્રકરણ', topic: 'ટોપિક', subtopic: 'સબટોપિક', syllabusName: 'અભ્યાસક્રમનું નામ', subjectName: 'વિષયનું નામ', chapterName: 'પ્રકરણનું નામ', topicName: 'ટોપિકનું નામ',
     description: 'વર્ણન', status: 'સ્થિતિ', enabled: 'ચાલુ', difficulty: 'મુશ્કેલી', newSyllabus: 'નવો અભ્યાસક્રમ', addSubject: 'વિષય ઉમેરો', addChapter: 'પ્રકરણ ઉમેરો', addTopic: 'ટોપિક ઉમેરો', addSubtopic: 'સબટોપિક ઉમેરો',
     import: 'CSV આયાત', export: 'CSV નિકાસ', publish: 'પ્રકાશિત કરો', unpublish: 'ડ્રાફ્ટમાં ખસેડો', enable: 'ચાલુ કરો', disable: 'બંધ કરો', move: 'ખસેડો', copy: 'નકલ',
+    ai_assistant: 'AI સહાયક', ai_assistantSub: 'આ પ્રોજેક્ટ જાણે છે · કંઈ પણ પૂછો', ai_assistantPh: 'તમારો પ્રશ્ન લખો…', ai_newChat: 'નવી ચેટ', ai_thinking: 'વિચારી રહ્યું છે…',
+    ai_tab_overview: 'સેટિંગ અને ઉપયોગ', ai_tab_students: 'પાયલટ વિદ્યાર્થીઓ', ai_tab_usage: 'રિક્વેસ્ટ લોગ', ai_tab_try: 'અજમાવો અને ડ્રાફ્ટ પ્રશ્નો', ai_on: 'AI ટ્યુટર ચાલુ છે', ai_off: 'AI ટ્યુટર બંધ છે', ai_dailyLimit: 'દિવસના પ્રશ્નો', ai_monthlyLimit: 'મહિનાના પ્રશ્નો', ai_ask: 'પૂછો',
+    expandAll: 'બધું ખોલો', collapseAll: 'બધું બંધ કરો',
     plan: 'આયોજન', wholeQuarter: 'આખું ક્વાર્ટર', monthN: 'મહિનો {{n}}', weekN: 'અઠવાડિયું {{n}}', assignTopics: 'ટોપિક સોંપો', addRevision: 'રિવિઝન ઉમેરો', addPracticeTest: 'પ્રેક્ટિસ ટેસ્ટ ઉમેરો',
     startDate: 'શરૂઆતની તારીખ', endDate: 'અંતિમ તારીખ', target: 'લક્ષ્ય તારીખ', studyHours: 'અભ્યાસ કલાકો', priority: 'પ્રાથમિકતા', p_low: 'ઓછી', p_medium: 'મધ્યમ', p_high: 'ઊંચી',
     addQuestion: 'પ્રશ્ન ઉમેરો', questionType: 'પ્રશ્નનો પ્રકાર', marks: 'ગુણ', negativeMarks: 'નેગેટિવ ગુણ', newTest: 'નવી ટેસ્ટ', editTest: 'ટેસ્ટ સુધારો', sections: 'વિભાગો', addSection: 'વિભાગ ઉમેરો',
@@ -75,7 +95,7 @@ const gu = {
 };
 
 const hi = {
-  nav: { syllabus: 'पाठ्यक्रम', reports: 'रिपोर्ट', audit: 'ऑडिट लॉग' },
+  nav: { syllabus: 'पाठ्यक्रम', reports: 'रिपोर्ट', audit: 'ऑडिट लॉग', ai: 'AI ट्यूटर' },
   enums: {
     qtype: { mcq: 'एक सही विकल्प', multi: 'एक से अधिक सही विकल्प', truefalse: 'सही / गलत', match: 'मिलान करें', fill: 'रिक्त स्थान भरें', assertion: 'अभिकथन और कारण', statement: 'कथन आधारित', passage: 'गद्यांश आधारित', image: 'चित्र आधारित', descriptive: 'वर्णनात्मक', essay: 'निबंध' },
     qstatus: { draft: 'ड्राफ्ट', reviewed: 'जाँचा हुआ', published: 'प्रकाशित' },
@@ -85,6 +105,9 @@ const hi = {
     syllabus: 'पाठ्यक्रम', subject: 'विषय', chapter: 'अध्याय', topic: 'टॉपिक', subtopic: 'सबटॉपिक', syllabusName: 'पाठ्यक्रम का नाम', subjectName: 'विषय का नाम', chapterName: 'अध्याय का नाम', topicName: 'टॉपिक का नाम',
     description: 'विवरण', status: 'स्थिति', enabled: 'चालू', difficulty: 'कठिनाई', newSyllabus: 'नया पाठ्यक्रम', addSubject: 'विषय जोड़ें', addChapter: 'अध्याय जोड़ें', addTopic: 'टॉपिक जोड़ें', addSubtopic: 'सबटॉपिक जोड़ें',
     import: 'CSV आयात', export: 'CSV निर्यात', publish: 'प्रकाशित करें', unpublish: 'ड्राफ्ट में ले जाएँ', enable: 'चालू करें', disable: 'बंद करें', move: 'ले जाएँ', copy: 'कॉपी',
+    ai_assistant: 'AI सहायक', ai_assistantSub: 'इस प्रोजेक्ट को जानता है · कुछ भी पूछें', ai_assistantPh: 'अपना प्रश्न लिखें…', ai_newChat: 'नई चैट', ai_thinking: 'सोच रहा है…',
+    ai_tab_overview: 'सेटिंग और उपयोग', ai_tab_students: 'पायलट विद्यार्थी', ai_tab_usage: 'रिक्वेस्ट लॉग', ai_tab_try: 'आज़माएँ और ड्राफ्ट प्रश्न', ai_on: 'AI ट्यूटर चालू है', ai_off: 'AI ट्यूटर बंद है', ai_dailyLimit: 'प्रतिदिन प्रश्न', ai_monthlyLimit: 'प्रतिमाह प्रश्न', ai_ask: 'पूछें',
+    expandAll: 'सब खोलें', collapseAll: 'सब बंद करें',
     plan: 'योजना', wholeQuarter: 'पूरी तिमाही', monthN: 'महीना {{n}}', weekN: 'सप्ताह {{n}}', assignTopics: 'टॉपिक सौंपें', addRevision: 'रिवीजन जोड़ें', addPracticeTest: 'प्रैक्टिस टेस्ट जोड़ें',
     startDate: 'शुरू की तारीख', endDate: 'अंतिम तारीख', target: 'लक्ष्य तारीख', studyHours: 'अध्ययन घंटे', priority: 'प्राथमिकता', p_low: 'कम', p_medium: 'मध्यम', p_high: 'उच्च',
     addQuestion: 'प्रश्न जोड़ें', questionType: 'प्रश्न का प्रकार', marks: 'अंक', negativeMarks: 'नेगेटिव अंक', newTest: 'नया टेस्ट', editTest: 'टेस्ट संपादित करें', sections: 'खंड', addSection: 'खंड जोड़ें',
